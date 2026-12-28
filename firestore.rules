@@ -1,0 +1,74 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Teacher Institute Branding — only the owning teacher can read/write
+    match /institutes/{teacherUid} {
+      allow read: if request.auth != null && request.auth.uid == teacherUid;
+      allow create, update: if request.auth != null
+        && request.auth.uid == teacherUid
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0;
+      allow delete: if request.auth != null && request.auth.uid == teacherUid;
+    }
+
+    // Tests collection — single doc per test containing all questions
+    match /tests/{testId} {
+      // Students can read published tests; owning teacher can read all their tests (draft/published/closed)
+      allow read: if resource.data.status == 'published'
+        || (request.auth != null && resource.data.teacherUid == request.auth.uid);
+
+      // Only authenticated teachers can create tests under their own UID
+      allow create: if request.auth != null
+        && request.resource.data.teacherUid == request.auth.uid
+        && request.resource.data.title is string
+        && request.resource.data.joinCode is string
+        && request.resource.data.joinCode.size() == 6
+        && request.resource.data.questions is list;
+
+      // Only the owning teacher can modify or delete their test
+      allow update, delete: if request.auth != null
+        && resource.data.teacherUid == request.auth.uid;
+
+      // Chunked image/diagram assets (WebP/JPEG data URLs for Firestore 1 MiB safety)
+      match /assets/{chunkId} {
+        allow read: if get(/databases/$(database)/documents/tests/$(testId)).data.status == 'published'
+          || (
+            request.auth != null
+            && get(/databases/$(database)/documents/tests/$(testId)).data.teacherUid == request.auth.uid
+          );
+        allow create, update, delete: if request.auth != null
+          && get(/databases/$(database)/documents/tests/$(testId)).data.teacherUid == request.auth.uid;
+      }
+
+      // Submissions subcollection — one write per student on submit
+      match /submissions/{submissionId} {
+        // Teacher owning the test can read all submissions; anyone can read a single submission doc by ID (for their own result refresh)
+        allow get: if true;
+        allow list: if request.auth != null
+          && get(/databases/$(database)/documents/tests/$(testId)).data.teacherUid == request.auth.uid;
+
+        // Students can create a submission only on published tests (no signup required)
+        allow create: if get(/databases/$(database)/documents/tests/$(testId)).data.status == 'published'
+          && request.resource.data.studentName is string
+          && request.resource.data.studentName.size() > 0
+          && request.resource.data.rollNumber is string
+          && request.resource.data.rollNumber.size() > 0
+          && request.resource.data.answers is map
+          && request.resource.data.score is number;
+
+        // Allow caching aiSummary ONCE without letting anyone tamper with scores/answers
+        allow update: if (
+            request.auth != null
+            && get(/databases/$(database)/documents/tests/$(testId)).data.teacherUid == request.auth.uid
+          ) || (
+            resource.data.aiSummary == null
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['aiSummary'])
+          );
+
+        allow delete: if request.auth != null
+          && get(/databases/$(database)/documents/tests/$(testId)).data.teacherUid == request.auth.uid;
+      }
+    }
+  }
+}
