@@ -2,6 +2,18 @@ import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenAI } from '@google/genai';
 import { safeParseJson } from '@/lib/jsonSanitizer';
 import { parseBulkAnswerKey, applyAnswerKeyToQuestions } from '@/lib/answerKeyParser';
+import {
+  cleanStrayBulletsInText,
+  hasNaturalEnglishProse,
+  sanitizeLatex,
+  sanitizeSegments,
+  stripLeadingOptionPrefix,
+  stripLeadingQuestionNumber,
+} from '@/lib/mathText';
+import {
+  incrementTeacherPdfCount,
+  verifyApprovedTeacher,
+} from '@/lib/serverAuth';
 import { DiagramBox, OptionId, Question, QuestionType, Segment, Subject } from '@/lib/types';
 
 export const runtime = 'nodejs';
@@ -25,27 +37,35 @@ Extract ALL questions visible in the provided page images (or PDF) and return a 
 
 CRITICAL RULES:
 1. SPACING: Preserve ALL spaces between words exactly as printed. Never merge words together.
-2. QUESTION TYPE DETECTION:
-   - "MCQ": Has 4 explicit options (A/B/C/D or 1/2/3/4).
-   - "NUMERICAL": Section B / Numerical Value / Integer-Type / any question with NO printed options.
-   - For "NUMERICAL": set "options": null, "correctOption": null, "correctAnswer": numeric string ONLY if printed in an answer key on these pages (else null, "needsAnswerKey": true). NEVER invent fake A/B/C/D options!
+2. QUESTION TYPE DETECTION & BLANK-LINE QUESTIONS:
+   - "MCQ": ONLY when 4 explicit options (A/B/C/D or 1/2/3/4) are visibly printed below the question on the page.
+   - "NUMERICAL": Section B / Numerical Value / Integer-Type / ANY question with a fill-in-the-blank ("____ cm.") and NO printed options below it.
+   - For "NUMERICAL": strictly set "options": null, "correctOption": null, "correctAnswer": numeric string ONLY if printed in an answer key on these pages (else null, "needsAnswerKey": true). NEVER invent fake A/B/C/D options!
    - For "MCQ": provide exactly 4 options (A, B, C, D), "correctAnswer": null, "correctOption" ONLY if printed in an answer key (else null, "needsAnswerKey": true). NEVER guess "A"!
 3. BOUNDING BOXES FOR DIAGRAMS & CHEMICAL STRUCTURES (EXTREMELY IMPORTANT):
    - Every coordinate uses Gemini's normalized 0–1000 scale: [ymin, xmin, ymax, xmax].
-   - "page" is the EXACT 1-based page number matching the label provided before each page image (e.g., "Page 1" -> page: 1, "Page 2" -> page: 2).
+   - Each image in this batch is labeled "--- IMAGE X OF N (PDF PAGE P) ---".
+   - Always include "imageIndex" (1 to N, indicating which image in the CURRENT batch contains the diagram) AND "page" (matching P) inside every "diagramBox" and "optionDiagramBoxes" entry.
+   - STRICT NEGATIVE CONSTRAINTS:
+     * "diagramBox" MUST tightly enclose ONLY the visual figure, chemical structure, circuit, graph, or diagram table belonging to that exact question.
+     * EXCLUDE QUESTION PROSE ABOVE THE FIGURE: "diagramBox.ymin" MUST start STRICTLY BELOW the last line of the question stem text (e.g., below "Refer the figure given below... ____ cm."). NEVER include the printed question sentence inside "diagramBox".
+     * INCLUDE ALL FLOATING LABELS ON THE RIGHT & BOTTOM: "diagramBox.xmax" and "diagramBox.ymax" MUST extend wide enough to completely include every floating value, refractive index (μ₂ = 1.5), dimension arrow (20 cm, 40 cm), axis label, and reagent to the right and bottom of the drawing — err slightly wider rather than slicing off text on the right.
+     * NEVER include "Answer Key", "MathonGo Answer Key", "Sol.", "Ans.", options (1)/(2)/(3)/(4), or any part of the previous or next question (Q2., Q17., etc.) inside "diagramBox".
+     * If a question has NO visual diagram (only text/equations), set "diagramBox": null.
+   - MATCH LIST - I WITH LIST - II QUESTIONS:
+     * If List I and List II contain ONLY text/formulas (no chemical drawings), extract them directly into the question text as clean structured rows (or a neat 2-column text layout) and set "diagramBox": null.
+     * If List I or List II contains drawn organic compounds or diagrams, set "diagramBox" strictly around the List I / List II table box itself on the question's own page—excluding any answer key or next question below it.
    - QUESTION STEM DIAGRAM ("diagramBox"):
-     * Whenever a question contains a chemical structure, organic compound, reaction scheme, reaction arrow with reagents, graph, circuit, ray diagram, free-body diagram, or table image, return:
-       "diagramBox": { "page": 1, "box_2d": [ymin, xmin, ymax, xmax] }
+     * Whenever a question contains a chemical structure, organic compound, reaction scheme, reaction arrow with reagents, graph, circuit, ray diagram, free-body diagram, or diagram table, return:
+       "diagramBox": { "imageIndex": 1, "page": 1, "box_2d": [ymin, xmin, ymax, xmax] }
      * Tightly enclose the ENTIRE figure including labels, reagents over/under arrows, lone pairs, charges, and substituents (-CH3, -OH, -Br, etc.).
-     * NEVER merge the question number, prose paragraphs, or neighboring options into "diagramBox".
-     * If there is no figure in the question stem, set "diagramBox": null.
    - OPTION DIAGRAMS / ORGANIC COMPOUND OPTIONS ("optionDiagramBoxes"):
      * Whenever Options A, B, C, or D are drawn as organic compounds, benzene rings, stereochemistry/wedge-dash structures, molecular diagrams, graphs, circuits, or figures (very common in JEE/NEET Organic Chemistry!), return:
        "optionDiagramBoxes": {
-         "A": { "page": 1, "box_2d": [ymin, xmin, ymax, xmax] },
-         "B": { "page": 1, "box_2d": [ymin, xmin, ymax, xmax] },
-         "C": { "page": 1, "box_2d": [ymin, xmin, ymax, xmax] },
-         "D": { "page": 1, "box_2d": [ymin, xmin, ymax, xmax] }
+         "A": { "imageIndex": 1, "page": 1, "box_2d": [ymin, xmin, ymax, xmax] },
+         "B": { "imageIndex": 1, "page": 1, "box_2d": [ymin, xmin, ymax, xmax] },
+         "C": { "imageIndex": 1, "page": 1, "box_2d": [ymin, xmin, ymax, xmax] },
+         "D": { "imageIndex": 1, "page": 1, "box_2d": [ymin, xmin, ymax, xmax] }
        }
      * Do NOT try to approximate benzene rings or chemical structures in plain text or ASCII! Keep that option's "text" as "" (or only minimal accompanying reagent/label text).
      * Never include the option letter "(A)" or neighboring option figures inside a box when avoidable.
@@ -53,11 +73,24 @@ CRITICAL RULES:
 4. SECTION: Capture section header if printed ("Section A", "Section B").
 5. SUBJECT: Exactly one of "Mathematics", "Physics", "Chemistry", "Biology", "Botany", "Zoology", or "General".
 6. TOPIC: Concise chapter/topic name (e.g., "Organic Chemistry", "Electrostatics", "Definite Integration").
-7. LATEX:
-   - Pure math only → "isLatex": true, valid KaTeX LaTeX in "questionText" / option "text".
-   - Mixed prose + inline math → "segments": [{ "type": "text", "content": "..." }, { "type": "math", "content": "..." }] with spaces inside text segments.
+7. STRICT TEXT VS MATH & LATEX SEPARATION (CRITICAL):
+   - ALL English sentences, exam tags, and prose words MUST be "type": "text" with normal spaces preserved.
+   - Put ONLY isolated math symbols, equations, or chemical formulas (e.g., "H_3O^+", "\\\\Delta", "x^2 + 1", "\\\\frac{1}{2}") inside "type": "math".
+   - Whenever outputting inline math or chemical equations inside plain text, ALWAYS wrap every equation/formula in $...$ delimiters (e.g., "A. $CH_4 + O_2 \\\\xrightarrow[\\\\Delta]{\\\\text{Mo}_2\\\\text{O}_3}$"), OR put labels ("A. ") in "type": "text" segments and the equation in "type": "math" segments.
+   - Whenever using \\\\xrightarrow or \\\\xleftarrow, ALWAYS include curly braces {...}: use \\\\xrightarrow{reagents} for single-line reagents and \\\\xrightarrow[below]{above} ONLY when there is text both above and below the arrow.
+   - UPRIGHT PHYSICAL UNITS: NEVER put standalone physical units (cm, m, km, kg, s, K, atm, Hz, V, A) inside bare math mode — write them as plain text outside $...$ or wrap them inside \\\\text{cm}, \\\\text{m}, \\\\text{kg}, etc. so units always render upright.
+   - NEVER put an entire question sentence or English prose inside a single "math" segment or inside "isLatex": true.
+   - Pure standalone equations only → "isLatex": true, valid KaTeX LaTeX in "questionText" / option "text".
+   - Mixed prose + inline math → "isLatex": false, "segments": [{ "type": "text", "content": "..." }, { "type": "math", "content": "..." }] with normal spaces inside text segments.
    - Double-escape every LaTeX backslash inside JSON strings (e.g., "\\\\frac{1}{2}", "\\\\theta").
-8. OUTPUT: Return ONLY a valid JSON array. No markdown fences, no commentary.
+8. NO DUPLICATE FORMULA TRANSCRIPTION WHEN DIAGRAM EXISTS:
+   - If a chemical structure or reaction scheme is captured via "diagramBox", DO NOT transcribe the drawn molecular structure into the question text.
+   - Keep ONLY the surrounding question prose (both the intro line before the diagram and any concluding question sentence after the diagram, e.g., "P and Q can be distinguished by:").
+9. NO REDUNDANT PREFIXES OR STRAY DOTS:
+   - Do NOT include leading question numbers (e.g., "Q1.", "1.", "2)") inside "questionText" or opening text segment.
+   - Do NOT add stray leading dots or bullets (". A.", ". B.", "• C.") before sub-statement letters A., B., C., D., E.
+   - Do NOT include leading option prefixes (e.g., "(1)", "(2)", "(3)", "(4)", "(a)", "(A)", "1.", "a)") inside option "text".
+10. OUTPUT: Return ONLY a valid JSON array. No markdown fences, no commentary.
 
 Schema example with Organic Chemistry stem + visual option structures:
 [
@@ -72,7 +105,7 @@ Schema example with Organic Chemistry stem + visual option structures:
     "isLatex": false,
     "hasImage": true,
     "imageDescription": "Reaction scheme showing substituted benzaldehyde reacting with reagent over arrow to form P.",
-    "diagramBox": { "page": 2, "box_2d": [180, 120, 290, 680] },
+    "diagramBox": { "imageIndex": 2, "page": 2, "box_2d": [180, 120, 290, 680] },
     "segments": null,
     "options": [
       { "id": "A", "text": "", "isLatex": false },
@@ -81,8 +114,8 @@ Schema example with Organic Chemistry stem + visual option structures:
       { "id": "D", "text": "", "isLatex": false }
     ],
     "optionDiagramBoxes": {
-      "A": { "page": 2, "box_2d": [305, 110, 405, 295] },
-      "B": { "page": 2, "box_2d": [305, 320, 405, 505] },
+      "A": { "imageIndex": 2, "page": 2, "box_2d": [305, 110, 405, 295] },
+      "B": { "imageIndex": 2, "page": 2, "box_2d": [305, 320, 405, 505] },
       "C": { "page": 2, "box_2d": [420, 110, 520, 295] },
       "D": { "page": 2, "box_2d": [420, 320, 520, 505] }
     },
@@ -220,7 +253,56 @@ async function generateWithFallback(
   throw new Error(hint);
 }
 
-function normalizeDiagramBox(raw: unknown, fallbackPage?: number): DiagramBox | null {
+/**
+ * Deterministically resolve a diagram box's absolute 1-based PDF page number
+ * from Gemini's batch-relative `imageIndex` and/or `page` against the batch's
+ * known `pageNumbers` array. Returns null if the box cannot be mapped validly.
+ */
+function resolveAbsolutePage(
+  obj: Record<string, unknown>,
+  pageNumbers?: number[],
+  fallbackPage?: number
+): number | null {
+  if (pageNumbers && pageNumbers.length > 0) {
+    const rawImageIdx =
+      typeof obj.imageIndex === 'number' && Number.isFinite(obj.imageIndex)
+        ? Math.round(obj.imageIndex)
+        : null;
+    if (rawImageIdx !== null && rawImageIdx >= 1 && rawImageIdx <= pageNumbers.length) {
+      return pageNumbers[rawImageIdx - 1];
+    }
+
+    const rawPage =
+      typeof obj.page === 'number' && Number.isFinite(obj.page)
+        ? Math.round(obj.page)
+        : null;
+    if (rawPage !== null) {
+      // Guard: if batch starts past page 1 and Gemini returned a 1..batch.length index, remap it
+      if (pageNumbers[0] > 1 && rawPage >= 1 && rawPage <= pageNumbers.length) {
+        return pageNumbers[rawPage - 1];
+      }
+      if (pageNumbers.includes(rawPage)) {
+        return rawPage;
+      }
+      // Invalid page number outside this batch — drop box to prevent wrong-page crops
+      return null;
+    }
+
+    return pageNumbers[0];
+  }
+
+  return typeof obj.page === 'number' && Number.isFinite(obj.page) && obj.page >= 1
+    ? Math.round(obj.page)
+    : fallbackPage && fallbackPage >= 1
+    ? fallbackPage
+    : 1;
+}
+
+function normalizeDiagramBox(
+  raw: unknown,
+  fallbackPage?: number,
+  pageNumbers?: number[]
+): DiagramBox | null {
   if (!raw || typeof raw !== 'object') return null;
   const obj = raw as Record<string, unknown>;
   const box = obj.box_2d;
@@ -236,12 +318,8 @@ function normalizeDiagramBox(raw: unknown, fallbackPage?: number): DiagramBox | 
 
   if (ymax - ymin < 8 || xmax - xmin < 8) return null;
 
-  const pageNum =
-    typeof obj.page === 'number' && Number.isFinite(obj.page) && obj.page >= 1
-      ? Math.round(obj.page)
-      : fallbackPage && fallbackPage >= 1
-      ? fallbackPage
-      : 1;
+  const pageNum = resolveAbsolutePage(obj, pageNumbers, fallbackPage);
+  if (pageNum === null) return null;
 
   return {
     page: pageNum,
@@ -251,13 +329,14 @@ function normalizeDiagramBox(raw: unknown, fallbackPage?: number): DiagramBox | 
 
 function normalizeOptionBoxes(
   raw: unknown,
-  fallbackPage?: number
+  fallbackPage?: number,
+  pageNumbers?: number[]
 ): Partial<Record<OptionId, DiagramBox>> | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const obj = raw as Record<string, unknown>;
   const out: Partial<Record<OptionId, DiagramBox>> = {};
   for (const optId of ['A', 'B', 'C', 'D'] as OptionId[]) {
-    const normalized = normalizeDiagramBox(obj[optId], fallbackPage);
+    const normalized = normalizeDiagramBox(obj[optId], fallbackPage, pageNumbers);
     if (normalized) out[optId] = normalized;
   }
   return Object.keys(out).length > 0 ? out : undefined;
@@ -266,13 +345,14 @@ function normalizeOptionBoxes(
 function normalizeQuestion(
   raw: Record<string, unknown>,
   index: number,
-  defaultPage?: number
+  defaultPage?: number,
+  pageNumbers?: number[]
 ): Question {
   const subjectRaw = typeof raw.subject === 'string' ? raw.subject.trim() : 'General';
   const subject: Subject = ALLOWED_SUBJECTS.has(subjectRaw) ? subjectRaw : 'General';
 
-  const diagramBox = normalizeDiagramBox(raw.diagramBox, defaultPage);
-  const optionDiagramBoxes = normalizeOptionBoxes(raw.optionDiagramBoxes, defaultPage);
+  const diagramBox = normalizeDiagramBox(raw.diagramBox, defaultPage, pageNumbers);
+  const optionDiagramBoxes = normalizeOptionBoxes(raw.optionDiagramBoxes, defaultPage, pageNumbers);
 
   const rawType = typeof raw.questionType === 'string' ? raw.questionType.trim().toUpperCase() : '';
   const rawOptionsArray = Array.isArray(raw.options) ? raw.options : null;
@@ -293,7 +373,7 @@ function normalizeQuestion(
       : 'MCQ';
 
   const rawSegments = Array.isArray(raw.segments) ? raw.segments : null;
-  const segments: Segment[] | null = rawSegments
+  const rawNormalizedSegments: Segment[] | null = rawSegments
     ? rawSegments
         .map((s) => {
           const seg = s as Record<string, unknown>;
@@ -304,6 +384,19 @@ function normalizeQuestion(
         })
         .filter((s) => s.content.length > 0)
     : null;
+  const segments: Segment[] | null =
+    rawNormalizedSegments && rawNormalizedSegments.length > 0
+      ? sanitizeSegments(rawNormalizedSegments)
+      : null;
+
+  const rawCleanedQuestion = cleanStrayBulletsInText(
+    stripLeadingQuestionNumber(typeof raw.questionText === 'string' ? raw.questionText : '')
+  );
+  const questionIsLatex =
+    Boolean(raw.isLatex) && !hasNaturalEnglishProse(rawCleanedQuestion);
+  const cleanedQuestionText = sanitizeLatex(rawCleanedQuestion, {
+    wrapUnits: questionIsLatex,
+  });
 
   const topic =
     typeof raw.topic === 'string' && raw.topic.trim().length > 0
@@ -341,8 +434,8 @@ function normalizeQuestion(
         typeof raw.questionNumber === 'number' && raw.questionNumber > 0
           ? Math.round(raw.questionNumber)
           : index + 1,
-      questionText: typeof raw.questionText === 'string' ? raw.questionText : '',
-      isLatex: Boolean(raw.isLatex),
+      questionText: cleanedQuestionText,
+      isLatex: questionIsLatex,
       hasImage,
       imageDescription:
         typeof raw.imageDescription === 'string' && raw.imageDescription.trim()
@@ -370,10 +463,15 @@ function normalizeQuestion(
     const item = ((rawOptionsArray && rawOptionsArray[oi]) || {}) as Record<string, unknown>;
     const rawId = typeof item.id === 'string' ? item.id.trim().toUpperCase() : fallbackId;
     const id = VALID_OPTIONS.has(rawId as OptionId) ? rawId : fallbackId;
+    const rawOptText = stripLeadingOptionPrefix(
+      typeof item.text === 'string' ? item.text : String(item.text ?? '')
+    );
+    const optIsLatex = Boolean(item.isLatex) && !hasNaturalEnglishProse(rawOptText);
+    const optText = sanitizeLatex(rawOptText, { wrapUnits: optIsLatex });
     return {
       id,
-      text: typeof item.text === 'string' ? item.text : String(item.text ?? ''),
-      isLatex: Boolean(item.isLatex),
+      text: optText,
+      isLatex: optIsLatex,
     };
   });
 
@@ -387,8 +485,8 @@ function normalizeQuestion(
       typeof raw.questionNumber === 'number' && raw.questionNumber > 0
         ? Math.round(raw.questionNumber)
         : index + 1,
-    questionText: typeof raw.questionText === 'string' ? raw.questionText : '',
-    isLatex: Boolean(raw.isLatex),
+    questionText: cleanedQuestionText,
+    isLatex: questionIsLatex,
     hasImage,
     imageDescription:
       typeof raw.imageDescription === 'string' && raw.imageDescription.trim()
@@ -407,6 +505,15 @@ function normalizeQuestion(
 
 export async function POST(req: NextRequest) {
   try {
+    // ── Strict Server-Side Teacher Token & Whitelist Guard ──
+    const authCheck = await verifyApprovedTeacher(req);
+    if (!authCheck.authorized) {
+      return NextResponse.json(
+        { error: authCheck.error },
+        { status: authCheck.status }
+      );
+    }
+
     const apiKey = process.env.GEMINI_API_KEY;
     if (!apiKey || apiKey === 'your_gemini_api_key_here') {
       return NextResponse.json(
@@ -423,6 +530,8 @@ export async function POST(req: NextRequest) {
     if (contentType.includes('application/json')) {
       const body = (await req.json()) as {
         pageImages?: Array<{ page: number; data: string; mimeType?: string }>;
+        pageNumbers?: number[];
+        finalizeQuota?: boolean;
       };
       const pageImages = Array.isArray(body.pageImages) ? body.pageImages : [];
 
@@ -433,9 +542,33 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      if (pageImages.length > 5) {
+        return NextResponse.json(
+          { error: 'Batch size limited to 5 pages per request.' },
+          { status: 400 }
+        );
+      }
+
+      const pageNumbers: number[] =
+        Array.isArray(body.pageNumbers) && body.pageNumbers.length === pageImages.length
+          ? body.pageNumbers.map((n, i) =>
+              typeof n === 'number' && Number.isFinite(n) && n >= 1
+                ? Math.round(n)
+                : pageImages[i]?.page || i + 1
+            )
+          : pageImages.map((img, i) =>
+              typeof img.page === 'number' && Number.isFinite(img.page) && img.page >= 1
+                ? Math.round(img.page)
+                : i + 1
+            );
+
       const contents: ContentPart[] = [];
-      for (const img of pageImages) {
-        contents.push({ text: `Page ${img.page}` });
+      for (let i = 0; i < pageImages.length; i++) {
+        const img = pageImages[i];
+        const absPage = pageNumbers[i];
+        contents.push({
+          text: `--- IMAGE ${i + 1} OF ${pageImages.length} (PDF PAGE ${absPage}) ---`,
+        });
         contents.push({
           inlineData: {
             mimeType: img.mimeType || 'image/jpeg',
@@ -464,10 +597,20 @@ export async function POST(req: NextRequest) {
       }
 
       const arr = Array.isArray(parsedRaw) ? parsedRaw : [];
-      const fallbackPage = pageImages[0]?.page ?? 1;
+      const fallbackPage = pageNumbers[0] ?? 1;
       const questions = arr.map((item, idx) =>
-        normalizeQuestion((item || {}) as Record<string, unknown>, idx, fallbackPage)
+        normalizeQuestion((item || {}) as Record<string, unknown>, idx, fallbackPage, pageNumbers)
       );
+
+      // Charge 1 PDF credit when finalizing a multi-batch PDF (or on single direct API calls)
+      const shouldIncrement = body.finalizeQuota !== false;
+      if (!authCheck.isSuperAdmin && shouldIncrement) {
+        await incrementTeacherPdfCount(
+          authCheck.email,
+          authCheck.pdfsParsed + 1,
+          authCheck.idToken
+        );
+      }
 
       return NextResponse.json({
         questions,
@@ -598,6 +741,15 @@ export async function POST(req: NextRequest) {
           mode: 'global',
         }).updated;
       }
+    }
+
+    // Charge 1 PDF credit for non-super-admin teachers after Gemini succeeds
+    if (!authCheck.isSuperAdmin) {
+      await incrementTeacherPdfCount(
+        authCheck.email,
+        authCheck.pdfsParsed + 1,
+        authCheck.idToken
+      );
     }
 
     return NextResponse.json({

@@ -45,19 +45,21 @@ export function BulkAnswerKeyModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#0F1115]/60 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-[#0F1D3A]/55 backdrop-blur-xs flex items-center justify-center p-4"
       onClick={onClose}
     >
       <div
-        className="liquid-glass rounded-3xl w-full max-w-xl overflow-hidden bg-[#FAF9F6]"
+        className="inst-card rounded-2xl w-full max-w-xl overflow-hidden bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="flex items-center justify-between px-6 py-4 bg-[#0F1115] text-white">
+        <div className="flex items-center justify-between px-6 py-4 bg-[#0F1D3A] border-b-2 border-[#C89D46] text-white">
           <div className="flex items-center gap-2.5">
-            <KeyRound className="w-4 h-4 text-[#C6A86B]" />
+            <div className="w-8 h-8 rounded-lg bg-white/10 border border-[#C89D46]/50 flex items-center justify-center">
+              <KeyRound className="w-4 h-4 text-[#E6C77A]" />
+            </div>
             <div>
               <h2 className="font-semibold text-sm">Bulk Paste Answer Key</h2>
-              <p className="text-[11px] text-white/55 font-mono">
+              <p className="text-[11px] text-white/70 font-mono">
                 1-A, 2-C, 21-15, 22-2.5, 23--4
               </p>
             </div>
@@ -65,23 +67,25 @@ export function BulkAnswerKeyModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-full text-white/60 hover:text-white hover:bg-white/10 cursor-pointer"
+            className="p-1.5 rounded-lg text-white/70 hover:text-white hover:bg-white/10 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-6 space-y-4 bg-[#FAF9F6]">
+        <div className="p-6 space-y-4 bg-white">
           <div className="flex flex-wrap items-center gap-3">
-            <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#0F1115]/55">
+            <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[#525B70]">
               Mode:
             </span>
-            <div className="inline-flex rounded-full border border-[#0F1115]/10 p-0.5 bg-[#F7F5F0] text-xs font-semibold">
+            <div className="inline-flex rounded-lg border border-[#E5DFD3] p-0.5 bg-[#F3EFE6] text-xs font-semibold">
               <button
                 type="button"
                 onClick={() => setMode('global')}
-                className={`px-3 py-1 rounded-full transition-colors cursor-pointer ${
-                  mode === 'global' ? 'bg-[#0F1115] text-white' : 'text-[#0F1115]/60'
+                className={`px-3 py-1 rounded-md transition-colors cursor-pointer ${
+                  mode === 'global'
+                    ? 'bg-[#0F1D3A] text-white'
+                    : 'text-[#525B70] hover:text-[#0F1D3A]'
                 }`}
               >
                 Global (1–{totalQuestions})
@@ -89,8 +93,10 @@ export function BulkAnswerKeyModal({
               <button
                 type="button"
                 onClick={() => setMode('per_subject')}
-                className={`px-3 py-1 rounded-full transition-colors cursor-pointer ${
-                  mode === 'per_subject' ? 'bg-[#0F1115] text-white' : 'text-[#0F1115]/60'
+                className={`px-3 py-1 rounded-md transition-colors cursor-pointer ${
+                  mode === 'per_subject'
+                    ? 'bg-[#0F1D3A] text-white'
+                    : 'text-[#525B70] hover:text-[#0F1D3A]'
                 }`}
               >
                 Per Subject
@@ -101,7 +107,7 @@ export function BulkAnswerKeyModal({
               <select
                 value={subjectFilter}
                 onChange={(e) => setSubjectFilter(e.target.value)}
-                className="text-xs font-semibold border border-[#0F1115]/15 rounded-full px-3 py-1 bg-white text-[#0F1115]"
+                className="text-xs font-semibold border border-[#E5DFD3] rounded-lg px-3 py-1 bg-[#FAF8F4] text-[#0F1D3A] focus:outline-none focus:border-[#0F1D3A]"
               >
                 {subjects.map((sub) => (
                   <option key={sub} value={sub}>
@@ -117,11 +123,11 @@ export function BulkAnswerKeyModal({
             value={rawText}
             onChange={(e) => setRawText(e.target.value)}
             placeholder={`Paste mixed MCQ + Numerical key:\n1-A, 2-C, 3-B, ..., 21-15, 22-2.5, 23--4`}
-            className="w-full rounded-2xl border border-[#0F1115]/15 bg-white px-4 py-3 text-sm font-mono text-[#0F1115] focus:outline-none focus:border-[#B59352]"
+            className="w-full rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] focus:bg-white px-4 py-3 text-sm font-mono text-[#0F1D3A] placeholder:text-[#525B70]/50 focus:outline-none focus:border-[#0F1D3A]"
           />
 
           {rawText.trim() && (
-            <div className="rounded-2xl border border-[#0F1115]/10 bg-white p-3.5 space-y-2">
+            <div className="rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-3.5 space-y-2">
               <div className="flex items-center justify-between text-xs">
                 {parsed.parsedCount > 0 ? (
                   <span className="inline-flex items-center gap-1.5 font-semibold text-[#15803D]">
@@ -141,13 +147,13 @@ export function BulkAnswerKeyModal({
                   {previewEntries.map(([qNum, val]) => (
                     <span
                       key={qNum}
-                      className="text-[11px] font-mono tabular-nums font-semibold px-2 py-0.5 rounded bg-[#F7F5F0] border border-[#0F1115]/10 text-[#0F1115]"
+                      className="text-[11px] font-mono tabular-nums font-semibold px-2 py-0.5 rounded bg-white border border-[#E5DFD3] text-[#0F1D3A]"
                     >
                       {qNum}:{val}
                     </span>
                   ))}
                   {Object.keys(parsed.map).length > 24 && (
-                    <span className="text-[11px] font-mono text-[#0F1115]/50 px-1 py-0.5">
+                    <span className="text-[11px] font-mono text-[#525B70] px-1 py-0.5">
                       +{Object.keys(parsed.map).length - 24} more
                     </span>
                   )}
@@ -166,7 +172,7 @@ export function BulkAnswerKeyModal({
             <button
               type="button"
               onClick={onClose}
-              className="flex-1 py-2.5 border border-[#0F1115]/15 bg-white rounded-full text-xs font-semibold text-[#0F1115] hover:bg-[#F7F5F0] cursor-pointer"
+              className="inst-outline-btn flex-1 py-2.5 rounded-lg text-xs font-semibold cursor-pointer"
             >
               Cancel
             </button>
@@ -174,7 +180,7 @@ export function BulkAnswerKeyModal({
               type="button"
               disabled={parsed.parsedCount === 0}
               onClick={handleApply}
-              className="flex-1 py-2.5 bg-[#0F1115] hover:bg-[#1a1e26] disabled:opacity-40 text-[#FAF9F6] rounded-full text-xs font-semibold transition-colors cursor-pointer"
+              className="inst-navy-btn flex-1 py-2.5 disabled:opacity-40 rounded-lg text-xs font-semibold cursor-pointer"
             >
               Apply {parsed.parsedCount > 0 ? `${parsed.parsedCount} Keys` : 'Keys'}
             </button>

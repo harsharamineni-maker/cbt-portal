@@ -3,83 +3,41 @@
 import React, { useState, useCallback } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import UploadPage from '@/components/UploadPage';
 import { ExamShell, ExamSnapshot } from '@/components/ExamShell';
 import ResultsScreen from '@/components/ResultsScreen';
+import { InstitutionalNav, MeritDeskCrest } from '@/components/institutional/InstitutionalNav';
+import { ProofConsole } from '@/components/institutional/ProofConsole';
 import { mockQuestions } from '@/lib/data';
-import { computeTestScore } from '@/lib/scoring';
 import { getTestByJoinCode } from '@/lib/firestoreHelpers';
 import { isFirebaseConfigured } from '@/lib/firebase';
-import { AISummary, MarkingScheme, Question, QuestionStatus } from '@/lib/types';
-import { ArrowRight, ArrowUpRight, Loader2, Upload } from 'lucide-react';
-import { NtaStatusBadge } from '@/components/QuestionPalette';
+import { MarkingScheme, Question } from '@/lib/types';
+import { ArrowRight, Award, Check, FileUp, Loader2, ScanSearch, ShieldCheck } from 'lucide-react';
 
 const DEMO_DURATION_SECONDS = 3 * 60 * 60;
 const DEMO_MARKING: MarkingScheme = { correct: 4, wrong: 1, unattempted: 0 };
 
-type AppScreen = 'landing' | 'upload' | 'test' | 'submitted';
-
-const PREVIEW_PALETTE: { n: number; initial: QuestionStatus }[] = [
-  { n: 1, initial: 'answered' },
-  { n: 2, initial: 'answered' },
-  { n: 3, initial: 'unanswered' },
-  { n: 4, initial: 'review' },
-  { n: 5, initial: 'answered_and_review' },
-  { n: 6, initial: 'answered' },
-  { n: 7, initial: 'not_visited' },
-  { n: 8, initial: 'answered' },
-  { n: 9, initial: 'unanswered' },
-  { n: 10, initial: 'not_visited' },
-];
-
-const CYCLE_ORDER: QuestionStatus[] = [
-  'answered',
-  'unanswered',
-  'review',
-  'answered_and_review',
-  'not_visited',
-];
+type AppScreen = 'landing' | 'test' | 'submitted';
 
 export default function HomePage() {
   const router = useRouter();
   const [screen, setScreen] = useState<AppScreen>('landing');
+  const [previewInstitute, setPreviewInstitute] = useState('Sri Vidya Junior College');
   const [questions, setQuestions] = useState<Question[]>([]);
-  const [examTitle, setExamTitle] = useState('CBT Mock Test');
+  const [examTitle, setExamTitle] = useState('JEE Main Demo Mock — Section A & B');
   const [finalAnswers, setFinalAnswers] = useState<Record<string, string>>({});
   const [finalTimeTaken, setFinalTimeTaken] = useState(0);
 
-  // Interactive mini preview console state
-  const [previewStatuses, setPreviewStatuses] = useState<Record<number, QuestionStatus>>(() => {
-    const init: Record<number, QuestionStatus> = {};
-    PREVIEW_PALETTE.forEach((p) => (init[p.n] = p.initial));
-    return init;
-  });
-
-  // Join with Code state
   const [joinCode, setJoinCode] = useState('');
   const [joinLoading, setJoinLoading] = useState(false);
   const [joinError, setJoinError] = useState('');
 
-  // Optional AI diagnosis in Instant Demo
-  const [aiSummary, setAiSummary] = useState<AISummary | null>(null);
-  const [aiLoading, setAiLoading] = useState(false);
-  const [aiError, setAiError] = useState('');
-
-  const cyclePreviewStatus = (qNum: number) => {
-    setPreviewStatuses((prev) => {
-      const cur = prev[qNum] ?? 'not_visited';
-      const next = CYCLE_ORDER[(CYCLE_ORDER.indexOf(cur) + 1) % CYCLE_ORDER.length];
-      return { ...prev, [qNum]: next };
-    });
-  };
+  const activeInstituteLabel = previewInstitute.trim() || 'MeritDesk Demo College';
 
   const startDemoTest = useCallback((qs: Question[], title: string) => {
     setQuestions(qs);
     setExamTitle(title);
     setFinalAnswers({});
     setFinalTimeTaken(0);
-    setAiSummary(null);
-    setAiError('');
     setScreen('test');
   }, []);
 
@@ -87,72 +45,17 @@ export default function HomePage() {
     startDemoTest(mockQuestions, 'JEE Main Demo Mock — Section A & B');
   }, [startDemoTest]);
 
-  const handleQuestionsLoaded = useCallback(
-    (qs: Question[]) => {
-      startDemoTest(qs, 'AI-Parsed Question Paper');
-    },
-    [startDemoTest]
-  );
-
   const handleSubmitDemo = useCallback((snapshot: ExamSnapshot) => {
     setFinalAnswers(snapshot.userAnswers);
     setFinalTimeTaken(Math.max(0, DEMO_DURATION_SECONDS - snapshot.timeRemaining));
     setScreen('submitted');
   }, []);
 
-  const handleGenerateDemoAI = useCallback(async () => {
-    if (aiSummary || aiLoading) return;
-    setAiLoading(true);
-    setAiError('');
-    try {
-      const computed = computeTestScore(questions, finalAnswers, DEMO_MARKING);
-      const res = await fetch('/api/analyze-result', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          examTitle,
-          score: computed.score,
-          maxScore: computed.maxScore,
-          accuracy: computed.accuracy,
-          negativeMarksLost: computed.subjectBreakdown.reduce((a, b) => a + b.negativeMarks, 0),
-          timeTakenMinutes: Math.round(finalTimeTaken / 60),
-          durationMinutes: DEMO_DURATION_SECONDS / 60,
-          subjectBreakdown: computed.subjectBreakdown.map((s) => ({
-            subject: s.subject,
-            score: s.score,
-            maxScore: s.maxScore,
-            accuracy: s.accuracy,
-            wrong: s.wrong,
-            skipped: s.skipped,
-          })),
-          topicStats: computed.topicStats
-            .filter((t) => t.total > 0)
-            .slice(0, 18)
-            .map((t) => ({
-              subject: t.subject,
-              topic: t.topic,
-              correct: t.correct,
-              wrong: t.wrong,
-              skipped: t.skipped,
-              accuracy: t.accuracy,
-            })),
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Could not generate AI diagnosis.');
-      setAiSummary(data.aiSummary);
-    } catch (err: unknown) {
-      setAiError(err instanceof Error ? err.message : 'AI analysis unavailable.');
-    } finally {
-      setAiLoading(false);
-    }
-  }, [questions, finalAnswers, examTitle, finalTimeTaken, aiSummary, aiLoading]);
-
   const handleJoinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const clean = joinCode.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
     if (clean.length !== 6) {
-      setJoinError('Enter a valid 6-character code.');
+      setJoinError('Enter a valid 6-character exam code.');
       return;
     }
     if (!isFirebaseConfigured) {
@@ -175,29 +78,13 @@ export default function HomePage() {
     }
   };
 
-  if (screen === 'upload') {
-    return (
-      <div className="relative">
-        <button
-          type="button"
-          onClick={() => setScreen('landing')}
-          className="fixed top-5 left-5 z-30 liquid-glass px-4 py-2 rounded-full text-xs font-semibold text-[#0F1115] hover:-translate-y-0.5 cursor-pointer"
-        >
-          ← Back
-        </button>
-        <UploadPage
-          onQuestionsLoaded={handleQuestionsLoaded}
-          onUseMockData={handleUseMockData}
-        />
-      </div>
-    );
-  }
-
+  // Protected clinical NTA / TCS iON Exam Screen — branded with live previewed institute name
   if (screen === 'test') {
     return (
       <ExamShell
         examTitle={examTitle}
         examSubtitle="Instant Demo · NTA Center Mode"
+        instituteName={activeInstituteLabel}
         questions={questions}
         durationSeconds={DEMO_DURATION_SECONDS}
         markingScheme={DEMO_MARKING}
@@ -214,175 +101,64 @@ export default function HomePage() {
         questions={questions}
         userAnswers={finalAnswers}
         examTitle={examTitle}
+        instituteName={activeInstituteLabel}
         timeTaken={finalTimeTaken}
         markingScheme={DEMO_MARKING}
         studentName="Demo Candidate"
         rollNumber="DEMO-2026"
-        aiSummary={aiSummary}
-        aiLoading={aiLoading}
-        aiError={aiError}
-        onGenerateAI={handleGenerateDemoAI}
         onRestart={() => setScreen('landing')}
       />
     );
   }
 
   return (
-    <div className="min-h-screen bg-[#F7F5F0] text-[#0F1115]">
-      {/* Floating Liquid Glass Navigation Pill */}
-      <div className="sticky top-4 z-30 px-4 flex justify-center pointer-events-none">
-        <nav className="pointer-events-auto liquid-glass w-full max-w-5xl rounded-full px-4 md:px-6 py-2.5 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-[#B59352]" />
-            <span className="font-semibold tracking-tight text-sm text-[#0F1115]">ExamPulse</span>
-            <span className="hidden sm:inline text-[11px] font-mono text-[#0F1115]/45 pl-2 border-l border-[#0F1115]/10">
-              CBT Instrument
-            </span>
-          </div>
+    <div className="min-h-screen bg-[#FAF8F4] text-[#0F1D3A] flex flex-col">
+      <InstitutionalNav variant="landing" active="home" />
 
-          <div className="flex items-center gap-2 md:gap-4 text-xs font-semibold">
-            <Link
-              href="/join"
-              className="hidden sm:inline text-[#0F1115]/70 hover:text-[#0F1115] transition-colors"
-            >
-              Join Test
-            </Link>
-            <button
-              type="button"
-              onClick={() => setScreen('upload')}
-              className="hidden md:inline text-[#0F1115]/70 hover:text-[#0F1115] transition-colors cursor-pointer"
-            >
-              Upload PDF
-            </button>
-            <Link
-              href="/admin/login"
-              className="inline-flex items-center gap-1 bg-[#0F1115] text-[#FAF9F6] hover:bg-[#1e222b] px-4 py-2 rounded-full transition-colors"
-            >
-              Teacher Portal
-              <ArrowUpRight className="w-3.5 h-3.5 text-[#C6A86B]" />
-            </Link>
-          </div>
-        </nav>
-      </div>
-
-      {/* Editorial Asymmetric Hero */}
-      <main className="max-w-6xl mx-auto px-5 md:px-8 pt-10 md:pt-16 pb-20">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
-          {/* Left Column — Editorial Serif Headline & Actions */}
-          <div className="lg:col-span-7 space-y-8 pt-2">
-            <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-[#B59352] font-semibold">
-              JEE Main · AP EAPCET · NEET UG
-            </p>
-
-            <h1 className="font-display text-5xl sm:text-6xl lg:text-[74px] leading-[0.98] tracking-[-0.02em] text-[#0F1115]">
-              Every Sunday paper, turned into a <em className="italic text-[#B59352]">precise</em>{' '}
-              live exam.
-            </h1>
-
-            <p className="text-base md:text-lg text-[#0F1115]/68 max-w-xl leading-relaxed">
-              Upload a question PDF. Extract MCQs, numerical value questions, and KaTeX equations.
-              Publish to 300 students on zero-cost infrastructure — with instant WhatsApp rank lists.
-            </p>
-
-            {/* Primary Controls */}
-            <div className="flex flex-wrap items-center gap-3 pt-1">
-              <button
-                type="button"
-                onClick={handleUseMockData}
-                className="inline-flex items-center gap-2 bg-[#0F1115] hover:bg-[#1b1f27] text-[#FAF9F6] text-sm font-semibold px-6 py-3.5 rounded-full transition-colors cursor-pointer"
-              >
-                Launch Instant Demo
-                <ArrowRight className="w-4 h-4 text-[#C6A86B]" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setScreen('upload')}
-                className="inline-flex items-center gap-2 bg-transparent hover:bg-[#0F1115]/5 border border-[#0F1115]/20 text-[#0F1115] text-sm font-semibold px-5 py-3.5 rounded-full transition-colors cursor-pointer"
-              >
-                <Upload className="w-4 h-4" />
-                Try PDF Parser
-              </button>
-            </div>
-
-            {/* Quiet Precision Spec Strip */}
-            <div className="pt-8 border-t border-[#0F1115]/10 grid grid-cols-3 gap-6 max-w-lg">
-              <div>
-                <p className="font-mono text-2xl font-semibold tabular-nums text-[#0F1115]">MCQ+NUM</p>
-                <p className="text-[11px] text-[#0F1115]/55 mt-0.5">Section A &amp; B Keypad</p>
-              </div>
-              <div>
-                <p className="font-mono text-2xl font-semibold tabular-nums text-[#0F1115]">≤45 KB</p>
-                <p className="text-[11px] text-[#0F1115]/55 mt-0.5">Cropped Diagram WebP</p>
-              </div>
-              <div>
-                <p className="font-mono text-2xl font-semibold tabular-nums text-[#0F1115]">₹0</p>
-                <p className="text-[11px] text-[#0F1115]/55 mt-0.5">Firebase Spark Ready</p>
-              </div>
-            </div>
-          </div>
-
-          {/* Right Column — Obsidian Live Preview Console */}
-          <div className="lg:col-span-5">
-            <div className="rounded-3xl bg-[#0F1115] text-[#FAF9F6] border border-white/10 p-6 md:p-7 space-y-6 shadow-[0_28px_60px_-24px_rgba(15,17,21,0.45)]">
-              {/* Console Header */}
-              <div className="flex items-center justify-between pb-4 border-b border-white/10">
-                <div>
-                  <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#C6A86B]">
-                    Live Center Preview
-                  </p>
-                  <p className="text-sm font-semibold text-white mt-0.5">
-                    Interactive NTA Palette
-                  </p>
-                </div>
-                <span className="font-mono text-xs tabular-nums px-2.5 py-1 rounded-full bg-white/10 border border-white/10 text-white/90">
-                  02:41:18
+      <main className="flex-1">
+        {/* ── Tight Above-the-Fold Hero + Proof Console ── */}
+        <section className="inst-paper-grid border-b border-[#E5DFD3]">
+          <div className="max-w-6xl mx-auto px-4 md:px-8 pt-8 pb-12 md:pt-12 md:pb-16">
+            <div className="max-w-4xl mx-auto text-center space-y-4 md:space-y-5 pb-6 md:pb-8">
+              {/* Institutional Eyebrow */}
+              <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#FBF6EA] border border-[#C89D46]/45">
+                <ShieldCheck className="w-3.5 h-3.5 text-[#B58A38]" />
+                <span className="font-mono text-[10px] font-semibold uppercase tracking-[0.16em] text-[#8F6B24]">
+                  JEE Main • NEET • AP EAPCET Coaching Institutes
                 </span>
               </div>
 
-              {/* Interactive Mini Palette */}
-              <div className="space-y-3">
-                <div className="grid grid-cols-5 gap-2.5 place-items-center bg-[#161920] border border-white/8 rounded-2xl p-4">
-                  {PREVIEW_PALETTE.map((item) => (
-                    <button
-                      key={item.n}
-                      type="button"
-                      onClick={() => cyclePreviewStatus(item.n)}
-                      title="Click to cycle NTA status"
-                      className="cursor-pointer transition-transform hover:scale-105 active:scale-95"
-                    >
-                      <NtaStatusBadge status={previewStatuses[item.n]} count={item.n} size="md" />
-                    </button>
-                  ))}
-                </div>
-                <p className="text-[11px] text-white/45 font-mono text-center">
-                  Tap any tile to cycle all 5 NTA states
-                </p>
-              </div>
+              {/* Balanced Two-Line Serif + Sans Headline */}
+              <h1 className="max-w-4xl mx-auto text-balance text-3xl sm:text-4xl md:text-[3.5rem] font-semibold tracking-[-0.025em] leading-[1.1] text-[#0F1D3A]">
+                Turn any PDF paper into your college&rsquo;s
+                <br className="hidden md:block" />{' '}
+                <em className="font-display italic font-medium text-[#B58A38]">
+                  branded NTA exam portal
+                </em>{' '}
+                in 5 minutes.
+              </h1>
 
-              {/* Liquid Glass Join Code Spotlight Card */}
-              <form
-                onSubmit={handleJoinSubmit}
-                className="liquid-glass-dark rounded-2xl p-4 space-y-3"
-              >
-                <div className="flex items-center justify-between">
-                  <label
-                    htmlFor="hero-join-code"
-                    className="font-mono text-[10px] uppercase tracking-[0.18em] text-white/65"
-                  >
-                    Student Join Code
-                  </label>
-                  <Link
-                    href="/join"
-                    className="text-[11px] text-[#C6A86B] hover:underline font-medium"
-                  >
-                    Full lobby →
-                  </Link>
-                </div>
+              <p className="text-sm md:text-base text-[#525B70] max-w-2xl mx-auto leading-relaxed">
+                Auto-crop Organic Chemistry diagrams and Section B numericals, host reliable Sunday
+                exams, and deliver parent-ready WhatsApp merit lists the moment the test ends.
+              </p>
 
-                <div className="flex gap-2">
+              {/* Focused Primary Action Bar */}
+              <div className="pt-1 flex flex-col sm:flex-row items-center justify-center gap-3 max-w-xl mx-auto">
+                <button
+                  type="button"
+                  onClick={handleUseMockData}
+                  className="inst-navy-btn w-full sm:w-auto px-7 py-3 rounded-lg text-sm font-semibold inline-flex items-center justify-center gap-2 shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C89D46] focus-visible:ring-offset-2"
+                >
+                  Launch Instant NTA Demo
+                  <ArrowRight className="w-4 h-4 text-[#E6C77A]" />
+                </button>
+
+                <form
+                  onSubmit={handleJoinSubmit}
+                  className="w-full sm:flex-1 max-w-xs bg-white border border-[#E5DFD3] focus-within:border-[#0F1D3A] focus-within:ring-2 focus-within:ring-[#C89D46]/25 rounded-lg p-1 flex items-center gap-1.5 shadow-2xs transition-all"
+                >
                   <input
-                    id="hero-join-code"
                     type="text"
                     maxLength={6}
                     value={joinCode}
@@ -390,69 +166,275 @@ export default function HomePage() {
                       setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''));
                       setJoinError('');
                     }}
-                    placeholder="ABC234"
-                    className="flex-1 bg-black/40 border border-white/15 focus:border-[#C6A86B] rounded-xl px-3.5 py-2.5 font-mono font-semibold tabular-nums tracking-[0.28em] text-base text-white placeholder-white/25 uppercase focus:outline-none"
+                    placeholder="6-CHAR EXAM CODE"
+                    aria-label="Enter 6-character exam code"
+                    className="flex-1 bg-transparent pl-3 text-xs font-mono font-semibold tabular-nums tracking-[0.16em] text-[#0F1D3A] placeholder-[#525B70]/60 uppercase focus:outline-none min-w-0"
                   />
                   <button
                     type="submit"
                     disabled={joinLoading}
-                    className="bg-[#C6A86B] hover:bg-[#B59352] text-[#0F1115] font-bold text-xs px-4 py-2.5 rounded-xl transition-colors cursor-pointer shrink-0 inline-flex items-center gap-1 disabled:opacity-60"
+                    className="px-3.5 py-2 rounded-md bg-[#F3EFE6] hover:bg-[#0F1D3A] text-[#0F1D3A] hover:text-white text-xs font-semibold transition-colors cursor-pointer shrink-0 inline-flex items-center gap-1 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C89D46]"
                   >
                     {joinLoading ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     ) : (
-                      <>
-                        Enter
-                        <ArrowRight className="w-3.5 h-3.5" />
-                      </>
+                      'Enter Exam'
                     )}
                   </button>
-                </div>
+                </form>
+              </div>
+              {joinError && <p className="text-xs font-medium text-[#BE123C]">{joinError}</p>}
+            </div>
 
-                {joinError && (
-                  <p className="text-[11px] text-rose-300 font-medium">{joinError}</p>
-                )}
-              </form>
+            {/* ── Unified Live White-Label Proof Console (Top Bar Visible Above the Fold!) ── */}
+            <ProofConsole
+              instituteName={previewInstitute}
+              onInstituteNameChange={setPreviewInstitute}
+              onLaunchDemo={handleUseMockData}
+              onOpenUpload={() => router.push('/admin/login')}
+            />
+          </div>
+        </section>
+
+        {/* ── Cohesive 3-Step Sunday Exam Workflow ── */}
+        <section
+          id="how-it-works"
+          className="max-w-6xl mx-auto px-4 md:px-8 py-16 md:py-20 scroll-mt-24"
+        >
+          <div className="max-w-2xl mb-10">
+            <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.18em] text-[#B58A38]">
+              How It Works
+            </p>
+            <h2 className="font-display text-3xl md:text-4xl font-semibold text-[#0F1D3A] mt-1.5 leading-tight">
+              Your weekly Sunday test workflow in three clear steps.
+            </h2>
+          </div>
+
+          <div className="relative">
+            {/* Subtle desktop connecting hairline rule between steps */}
+            <div
+              aria-hidden="true"
+              className="hidden md:block absolute top-[44px] left-[12%] right-[12%] h-px bg-[#E5DFD3] z-0"
+            />
+
+            <div className="relative z-10 grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
+              {[
+                {
+                  icon: FileUp,
+                  title: '1. Upload Existing PDF',
+                  desc: 'Drop your existing JEE Main, NEET, or AP EAPCET question paper PDF along with an optional pasted answer key.',
+                },
+                {
+                  icon: ScanSearch,
+                  title: '2. Review & Publish Link',
+                  desc: 'Verify auto-cropped chemistry diagrams, confirm Section B numericals, and share one branded exam link + 6-char code.',
+                },
+                {
+                  icon: Award,
+                  title: '3. Share Parent Rank Sheet',
+                  desc: 'Download a college-stamped A4 Merit List PDF, copy the Top-10 WhatsApp summary, or export full CSV analytics.',
+                },
+              ].map((step) => (
+                <div
+                  key={step.title}
+                  className="inst-card rounded-xl p-6 h-full flex flex-col gap-3 transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md"
+                >
+                  <div className="flex items-center justify-between pb-3 border-b border-[#E5DFD3]">
+                    <div className="w-10 h-10 rounded-lg bg-[#0F1D3A] border border-[#C89D46]/50 flex items-center justify-center shrink-0">
+                      <step.icon className="w-4 h-4 text-[#E6C77A]" />
+                    </div>
+                    <span className="w-7 h-[2px] bg-[#C89D46]" />
+                  </div>
+                  <h3 className="font-display text-xl lg:text-2xl font-medium text-[#0F1D3A] whitespace-nowrap">
+                    {step.title}
+                  </h3>
+                  <p className="text-sm text-[#525B70] leading-relaxed">{step.desc}</p>
+                </div>
+              ))}
             </div>
           </div>
-        </div>
+        </section>
 
-        {/* Minimal Editorial Hairline Workflow Row */}
-        <section className="mt-20 pt-10 border-t border-[#0F1115]/10">
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-8">
-            {[
-              {
-                num: '01',
-                title: 'Parse PDF',
-                body: 'Gemini extracts Section A MCQs, Section B numericals, LaTeX, and topic tags without fabricating missing keys.',
-              },
-              {
-                num: '02',
-                title: 'Crop & Verify',
-                body: 'Crop circuits and graphs directly in the browser under 45 KB. Paste mixed answer keys in one click.',
-              },
-              {
-                num: '03',
-                title: 'Conduct Exam',
-                body: 'Students join via a 6-character code into a clinical NTA interface with localStorage crash recovery.',
-              },
-              {
-                num: '04',
-                title: 'Publish Ranks',
-                body: 'Export branded A4 PDF rank lists, WhatsApp group summaries, CSV sheets, and cached AI study diagnoses.',
-              },
-            ].map((item) => (
-              <div key={item.num} className="space-y-2.5">
-                <p className="font-mono text-xs text-[#B59352] tabular-nums">{item.num}</p>
-                <h2 className="font-display text-2xl text-[#0F1115] leading-tight">
-                  {item.title}
+        {/* ── Institutional Plans Strip (Executive Navy Center Card) ── */}
+        <section id="plans" className="bg-[#F3EFE6] border-y border-[#E5DFD3] scroll-mt-24">
+          <div className="max-w-6xl mx-auto px-4 md:px-8 py-16 md:py-20">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10">
+              <div>
+                <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.18em] text-[#B58A38]">
+                  Institutional Plans
+                </p>
+                <h2 className="font-display text-3xl md:text-4xl font-semibold text-[#0F1D3A] mt-1.5 leading-tight">
+                  Straightforward pricing for coaching centers.
                 </h2>
-                <p className="text-sm text-[#0F1115]/60 leading-relaxed">{item.body}</p>
               </div>
-            ))}
+              <p className="text-xs md:text-sm text-[#525B70] max-w-sm">
+                Test the workflow on your own Sunday question paper before choosing a batch plan.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
+              {/* Left Card: Pay-Per-Test */}
+              <div className="inst-card rounded-xl p-6 flex flex-col h-full transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md">
+                <div className="min-h-[84px]">
+                  <h3 className="font-display text-2xl font-medium text-[#0F1D3A]">
+                    Pay-Per-Test
+                  </h3>
+                  <p className="text-xs text-[#525B70] mt-1.5">
+                    Ideal for weekend mock tests and institutional trial runs.
+                  </p>
+                </div>
+
+                <div className="pb-5 mb-5 border-b border-[#E5DFD3] flex items-baseline gap-2">
+                  <span className="font-sans font-bold tracking-tight tabular-nums text-4xl text-[#0F1D3A]">
+                    ₹499
+                  </span>
+                  <span className="text-sm font-normal text-[#525B70]">per test</span>
+                </div>
+
+                <ul className="space-y-2.5 text-xs text-[#334155] mb-6">
+                  {[
+                    'Up to 300 concurrent candidates',
+                    'AI PDF parsing + diagram auto-crop',
+                    'White-label Admit Card & NTA screen',
+                    'A4 Merit List PDF & WhatsApp summary',
+                  ].map((item) => (
+                    <li key={item} className="flex items-start gap-2">
+                      <Check className="w-3.5 h-3.5 text-[#15803D] shrink-0 mt-0.5" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+
+                <Link
+                  href="/admin/login"
+                  className="mt-auto inst-outline-btn w-full py-2.5 rounded-lg text-xs font-semibold text-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C89D46]"
+                >
+                  Start Free Trial
+                </Link>
+              </div>
+
+              {/* Center Dominant Flagship Card: Monthly Batch Plan */}
+              <div className="rounded-xl p-6 flex flex-col h-full bg-[#0F1D3A] text-[#FAF8F4] border border-[#0F1D3A] border-t-2 border-t-[#C89D46] shadow-xl transition-all duration-200 hover:-translate-y-0.5 hover:shadow-2xl">
+                <div className="min-h-[84px]">
+                  <div className="flex items-start justify-between gap-2">
+                    <h3 className="font-display text-2xl font-medium text-white">
+                      Monthly Batch Plan
+                    </h3>
+                    <span className="font-mono text-[9px] font-bold uppercase tracking-[0.12em] bg-[#C89D46]/20 border border-[#C89D46]/60 text-[#F1D899] px-2 py-0.5 rounded whitespace-nowrap shrink-0">
+                      Most Popular
+                    </span>
+                  </div>
+                  <p className="text-xs text-white/75 mt-1.5">
+                    Built for regular weekly JEE, NEET &amp; EAPCET batches.
+                  </p>
+                </div>
+
+                <div className="pb-5 mb-5 border-b border-white/15 flex items-baseline gap-2">
+                  <span className="font-sans font-bold tracking-tight tabular-nums text-4xl text-white">
+                    ₹2,999
+                  </span>
+                  <span className="text-sm font-normal text-white/65">per month</span>
+                </div>
+
+                <ul className="space-y-2.5 text-xs text-white/85 mb-6">
+                  {[
+                    'Unlimited mock & grand tests',
+                    'Branded college logo & header color',
+                    'AI Weak-Topic student diagnosis',
+                    'Soft proctoring tab-switch logs & CSV',
+                  ].map((item) => (
+                    <li key={item} className="flex items-start gap-2">
+                      <Check className="w-3.5 h-3.5 text-[#E6C77A] shrink-0 mt-0.5" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+
+                <Link
+                  href="/admin/login"
+                  className="mt-auto w-full py-2.5 rounded-lg text-xs font-semibold text-center bg-[#C89D46] hover:bg-[#B58A38] text-[#0F1D3A] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FAF8F4]"
+                >
+                  Open Teacher Portal
+                </Link>
+              </div>
+
+              {/* Right Card: Exam-Season Sprint */}
+              <div className="inst-card rounded-xl p-6 flex flex-col h-full transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md">
+                <div className="min-h-[84px]">
+                  <h3 className="font-display text-2xl font-medium text-[#0F1D3A]">
+                    Exam-Season Sprint
+                  </h3>
+                  <p className="text-xs text-[#525B70] mt-1.5">
+                    Full revision series before final national entrance exams.
+                  </p>
+                </div>
+
+                <div className="pb-5 mb-5 border-b border-[#E5DFD3] flex items-baseline gap-2">
+                  <span className="font-sans font-bold tracking-tight tabular-nums text-4xl text-[#0F1D3A]">
+                    ₹6,999
+                  </span>
+                  <span className="text-sm font-normal text-[#525B70]">90-day pass</span>
+                </div>
+
+                <ul className="space-y-2.5 text-xs text-[#334155] mb-6">
+                  {[
+                    'Priority multi-batch test scheduling',
+                    'Bulk answer key import & quick edits',
+                    'Zero per-student seating fees',
+                    'Dedicated setup walkthrough',
+                  ].map((item) => (
+                    <li key={item} className="flex items-start gap-2">
+                      <Check className="w-3.5 h-3.5 text-[#15803D] shrink-0 mt-0.5" />
+                      <span>{item}</span>
+                    </li>
+                  ))}
+                </ul>
+
+                <button
+                  type="button"
+                  onClick={handleUseMockData}
+                  className="mt-auto inst-outline-btn w-full py-2.5 rounded-lg text-xs font-semibold cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C89D46]"
+                >
+                  Run Live Demo
+                </button>
+              </div>
+            </div>
           </div>
         </section>
       </main>
+
+      {/* ── Minimal Deep Navy Academic Footer ── */}
+      <footer className="bg-[#0F1D3A] text-white border-t-2 border-[#C89D46]">
+        <div className="max-w-6xl mx-auto px-4 md:px-8 py-8 flex flex-col sm:flex-row items-center justify-between gap-4">
+          <div className="flex items-center gap-3">
+            <MeritDeskCrest size={28} />
+            <div className="text-xs">
+              <p className="font-display font-medium text-base leading-none text-white">
+                MeritDesk <span className="font-mono text-[10px] text-[#E6C77A]">CBT</span>
+              </p>
+              <p className="text-[11px] text-white/60 mt-0.5">
+                © {new Date().getFullYear()} Institutional Exam Infrastructure
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-5 text-xs text-white/75">
+            <button
+              type="button"
+              onClick={handleUseMockData}
+              className="hover:text-[#E6C77A] transition-colors cursor-pointer"
+            >
+              Instant Demo
+            </button>
+            <Link href="/join" className="hover:text-[#E6C77A] transition-colors">
+              Join Exam
+            </Link>
+            <Link href="/admin/login" className="hover:text-[#E6C77A] transition-colors">
+              Teacher Portal
+            </Link>
+          </div>
+        </div>
+      </footer>
     </div>
   );
 }

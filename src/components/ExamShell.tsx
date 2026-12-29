@@ -366,7 +366,7 @@ export function ExamShell({
   }, [questions, questionStatus]);
 
   return (
-    <div className="flex flex-col h-screen bg-white overflow-hidden relative">
+    <div className="flex flex-col h-dvh max-h-dvh w-full max-w-full bg-white overflow-hidden relative">
       {/* Soft Proctoring Warning Toast */}
       {warningToast && (
         <div className="fixed top-20 right-4 z-50 max-w-sm bg-amber-50 border border-amber-500 text-amber-900 rounded shadow-lg p-3 flex items-start gap-2.5">
@@ -401,8 +401,8 @@ export function ExamShell({
         onOpenPalette={() => setMobilePaletteOpen(true)}
       />
 
-      <div className="flex flex-1 overflow-hidden">
-        <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+      <div className="flex-1 min-h-0 w-full flex overflow-hidden">
+        <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
           {currentQuestion ? (
             <QuestionArea
               question={currentQuestion}

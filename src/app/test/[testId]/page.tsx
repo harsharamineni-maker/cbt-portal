@@ -144,10 +144,16 @@ export default function StudentTestPage({
           activeTest.markingScheme
         );
 
+        if (!activeTest.id || !savedSubmissionId) {
+          throw new Error('Submission record not yet saved. AI diagnosis requires a submitted test.');
+        }
+
         const res = await fetch('/api/analyze-result', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            testId: activeTest.id,
+            submissionId: savedSubmissionId,
             examTitle: activeTest.title,
             score: computed.score,
             maxScore: computed.maxScore,
@@ -339,9 +345,11 @@ export default function StudentTestPage({
   // ── Loading ──
   if (stage === 'loading') {
     return (
-      <div className="min-h-screen bg-[#f8fafc] flex flex-col items-center justify-center p-6">
-        <Loader2 className="w-8 h-8 animate-spin text-indigo-600 mb-3" />
-        <p className="text-sm font-semibold text-slate-600">Loading exam...</p>
+      <div className="min-h-screen bg-[#FAF8F4] flex flex-col items-center justify-center p-6">
+        <Loader2 className="w-8 h-8 animate-spin text-[#B58A38] mb-3" />
+        <p className="text-xs font-mono uppercase tracking-[0.18em] text-[#525B70]">
+          Preparing Admit Card...
+        </p>
       </div>
     );
   }
@@ -349,21 +357,18 @@ export default function StudentTestPage({
   // ── Error ──
   if (stage === 'error' || !test) {
     return (
-      <div className="min-h-screen bg-[#f8fafc] flex items-center justify-center p-6">
-        <div className="bg-white border border-slate-200 rounded-2xl p-8 max-w-md w-full text-center shadow-sm space-y-4">
-          <AlertCircle className="w-10 h-10 text-red-500 mx-auto" />
-          <h1 className="text-xl font-black text-slate-800">Unable to Open Test</h1>
-          <p className="text-sm text-slate-600">{error || 'This test could not be found.'}</p>
-          <div className="flex justify-center gap-3">
-            <Link
-              href="/join"
-              className="px-4 py-2.5 bg-indigo-600 text-white font-bold text-sm rounded-xl hover:bg-indigo-700"
-            >
+      <div className="min-h-screen bg-[#FAF8F4] inst-paper-grid flex items-center justify-center p-6">
+        <div className="inst-card rounded-2xl p-8 max-w-md w-full text-center space-y-4">
+          <AlertCircle className="w-10 h-10 text-[#BE123C] mx-auto" />
+          <h1 className="font-display text-3xl font-medium text-[#0F1D3A]">Unable to Open Test</h1>
+          <p className="text-sm text-[#525B70]">{error || 'This test could not be found.'}</p>
+          <div className="flex justify-center gap-3 pt-2">
+            <Link href="/join" className="inst-navy-btn px-5 py-2.5 text-xs font-semibold rounded-lg">
               Try Join Code
             </Link>
             <Link
               href="/"
-              className="px-4 py-2.5 border border-slate-300 text-slate-700 font-bold text-sm rounded-xl hover:bg-slate-50"
+              className="inst-outline-btn px-5 py-2.5 font-semibold text-xs rounded-lg"
             >
               Home
             </Link>
@@ -376,17 +381,17 @@ export default function StudentTestPage({
   // ── Closed / Draft ──
   if (stage === 'closed') {
     return (
-      <div className="min-h-screen bg-[#f8fafc] flex items-center justify-center p-6">
-        <div className="bg-white border border-slate-200 rounded-2xl p-8 max-w-md w-full text-center shadow-sm space-y-4">
-          <ShieldCheck className="w-10 h-10 text-amber-500 mx-auto" />
-          <h1 className="text-xl font-black text-slate-800">{test.title}</h1>
-          <p className="text-sm text-slate-600">
-            This test is currently <strong>{test.status}</strong> and not accepting student entries.
-            Please contact <strong>{test.instituteName}</strong>.
+      <div className="min-h-screen bg-[#FAF8F4] inst-paper-grid flex items-center justify-center p-6">
+        <div className="inst-card rounded-2xl p-8 max-w-md w-full text-center space-y-4">
+          <ShieldCheck className="w-10 h-10 text-[#B58A38] mx-auto" />
+          <h1 className="font-display text-3xl font-medium text-[#0F1D3A]">{test.title}</h1>
+          <p className="text-sm text-[#525B70]">
+            This test is currently <strong className="text-[#0F1D3A]">{test.status}</strong> and not
+            accepting entries. Contact <strong className="text-[#0F1D3A]">{test.instituteName}</strong>.
           </p>
           <Link
             href="/"
-            className="inline-block px-5 py-2.5 bg-slate-800 text-white font-bold text-sm rounded-xl hover:bg-slate-900"
+            className="inst-outline-btn inline-block px-5 py-2.5 font-semibold text-xs rounded-lg"
           >
             Back to Home
           </Link>
@@ -395,171 +400,172 @@ export default function StudentTestPage({
     );
   }
 
-  // ── Pre-Test Lobby ──
+  // ── Pre-Test Official Exam Admit Card Lobby ──
   if (stage === 'lobby') {
     const subjects = Array.from(new Set(test.questions.map((q) => q.subject)));
 
     return (
-      <div className="min-h-screen bg-[#F7F5F0] text-[#0F1115] flex items-center justify-center p-5 md:p-8">
-        <div className="w-full max-w-2xl liquid-glass rounded-3xl overflow-hidden">
-          {/* Obsidian Institute Header */}
-          <div className="px-6 md:px-9 py-7 bg-[#0F1115] text-white">
-            <div className="flex items-center gap-4">
+      <div className="min-h-screen bg-[#FAF8F4] inst-paper-grid text-[#0F1D3A] flex items-center justify-center p-4 md:p-8">
+        <div className="w-full max-w-xl">
+          <div className="inst-card rounded-2xl overflow-hidden">
+            {/* Deep Navy Institutional Header + 2px Burnished Gold Rule */}
+            <div className="bg-[#0F1D3A] text-white px-6 md:px-8 py-6 border-b-2 border-[#C89D46] flex items-center gap-4">
               {test.instituteLogo ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={test.instituteLogo}
-                  alt={test.instituteName}
-                  className="w-14 h-14 rounded-2xl object-contain bg-white p-1 shrink-0"
-                />
+                <div className="w-14 h-14 rounded-xl bg-white p-1 border border-[#C89D46]/50 shrink-0">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={test.instituteLogo}
+                    alt={test.instituteName}
+                    className="w-full h-full object-contain rounded-lg"
+                  />
+                </div>
               ) : (
-                <div className="w-14 h-14 rounded-2xl border border-[#C6A86B]/50 bg-[#C6A86B]/15 text-[#C6A86B] flex items-center justify-center font-mono font-semibold text-base shrink-0">
-                  {test.instituteName.slice(0, 2).toUpperCase()}
+                <div className="w-14 h-14 rounded-xl border border-[#C89D46]/55 bg-white/10 text-[#E6C77A] flex items-center justify-center font-display font-bold text-xl shrink-0">
+                  {test.instituteName.slice(0, 1).toUpperCase()}
                 </div>
               )}
-              <div>
-                <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-[#C6A86B]">
-                  {test.instituteName}
+              <div className="min-w-0">
+                <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-[#E6C77A] truncate">
+                  {test.instituteName} • Official Admit Card
                 </p>
-                <h1 className="font-display text-3xl md:text-4xl leading-tight mt-0.5 text-white">
+                <h1 className="font-display text-2xl md:text-3xl font-medium leading-tight mt-0.5 text-white">
                   {test.title}
                 </h1>
               </div>
             </div>
-          </div>
 
-          <div className="p-6 md:p-9 space-y-6 bg-[#FAF9F6]/90">
-            {/* Precision Exam Metadata Strip */}
-            <div className="grid grid-cols-3 divide-x divide-[#0F1115]/10 border-y border-[#0F1115]/10 py-4 text-center">
-              <div>
-                <p className="font-mono text-2xl font-semibold tabular-nums text-[#0F1115]">
-                  {test.questions.length}
-                </p>
-                <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#0F1115]/45 mt-0.5">
-                  Questions
-                </p>
+            <div className="p-6 md:p-8 space-y-5 bg-white">
+              {/* Tabular Exam Metadata Strip */}
+              <div className="grid grid-cols-3 divide-x divide-[#E5DFD3] rounded-xl bg-[#FAF8F4] border border-[#E5DFD3] text-center">
+                <div className="py-3.5 px-2">
+                  <p className="font-mono text-xl font-bold tabular-nums text-[#0F1D3A]">
+                    {test.questions.length}
+                  </p>
+                  <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#525B70] mt-0.5">
+                    Questions
+                  </p>
+                </div>
+                <div className="py-3.5 px-2">
+                  <p className="font-mono text-xl font-bold tabular-nums text-[#0F1D3A]">
+                    {test.durationMinutes}m
+                  </p>
+                  <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#525B70] mt-0.5">
+                    Duration
+                  </p>
+                </div>
+                <div className="py-3.5 px-2">
+                  <p className="font-mono text-xl font-bold tabular-nums text-[#0F1D3A]">
+                    +{test.markingScheme.correct}/{test.markingScheme.wrong > 0 ? `−${test.markingScheme.wrong}` : '0'}
+                  </p>
+                  <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#525B70] mt-0.5">
+                    Marking
+                  </p>
+                </div>
               </div>
-              <div>
-                <p className="font-mono text-2xl font-semibold tabular-nums text-[#0F1115]">
-                  {test.durationMinutes}m
-                </p>
-                <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#0F1115]/45 mt-0.5">
-                  Duration
-                </p>
-              </div>
-              <div>
-                <p className="font-mono text-2xl font-semibold tabular-nums text-[#0F1115]">
-                  +{test.markingScheme.correct}/{test.markingScheme.wrong > 0 ? `−${test.markingScheme.wrong}` : '0'}
-                </p>
-                <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#0F1115]/45 mt-0.5">
-                  Marking
-                </p>
-              </div>
-            </div>
 
-            {subjects.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
-                <span className="uppercase tracking-[0.14em] text-[#0F1115]/45">Sections:</span>
-                {subjects.map((sub) => (
-                  <span
-                    key={sub}
-                    className="px-2.5 py-1 bg-white border border-[#0F1115]/10 text-[#0F1115] font-medium rounded-full"
-                  >
-                    {sub} ({test.questions.filter((q) => q.subject === sub).length})
+              {subjects.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+                  <span className="uppercase tracking-[0.12em] text-[#525B70]">Sections:</span>
+                  {subjects.map((sub) => (
+                    <span
+                      key={sub}
+                      className="px-2.5 py-0.5 bg-[#F3EFE6] border border-[#E5DFD3] text-[#0F1D3A] font-semibold rounded-full"
+                    >
+                      {sub} ({test.questions.filter((q) => q.subject === sub).length})
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {test.instructions && (
+                <div className="bg-[#FAF8F4] border border-[#E5DFD3] border-l-[3px] border-l-[#C89D46] rounded-lg p-4">
+                  <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[#B58A38] mb-1.5">
+                    Examination Instructions
+                  </p>
+                  <p className="text-xs text-[#334155] whitespace-pre-line leading-relaxed">
+                    {test.instructions}
+                  </p>
+                </div>
+              )}
+
+              {resumeCandidate && !resumeCandidate.submittedSubmissionId && (
+                <div className="bg-[#FBF6EA] border border-[#C89D46]/50 text-[#0F1D3A] rounded-xl p-3.5 text-xs flex items-center gap-3">
+                  <RotateCcw className="w-4 h-4 text-[#B58A38] shrink-0" />
+                  <span className="leading-relaxed">
+                    Saved attempt found for <strong>{resumeCandidate.studentName}</strong> (
+                    <code className="font-mono">{resumeCandidate.rollNumber}</code>) —{' '}
+                    {Object.keys(resumeCandidate.userAnswers || {}).length} answered,{' '}
+                    {Math.ceil(resumeCandidate.timeRemaining / 60)} min remaining.
                   </span>
-                ))}
-              </div>
-            )}
+                </div>
+              )}
 
-            {test.instructions && (
-              <div className="bg-white border border-[#0F1115]/8 rounded-2xl p-4">
-                <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#B59352] mb-2">
-                  Instructions
-                </p>
-                <p className="text-xs md:text-sm text-[#0F1115]/75 whitespace-pre-line leading-relaxed">
-                  {test.instructions}
-                </p>
-              </div>
-            )}
+              <form onSubmit={handleStartExam} className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[#525B70] mb-1.5">
+                      Candidate Name *
+                    </label>
+                    <div className="relative">
+                      <User className="w-4 h-4 text-[#B58A38] absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        required
+                        value={studentName}
+                        onChange={(e) => setStudentName(e.target.value)}
+                        placeholder="Enter full name"
+                        className="w-full pl-9 pr-3 py-2.5 bg-[#FAF8F4] focus:bg-white border border-[#E5DFD3] focus:border-[#0F1D3A] rounded-lg text-sm text-[#0F1D3A] placeholder-[#525B70]/50 focus:outline-none transition-colors"
+                      />
+                    </div>
+                  </div>
 
-            {resumeCandidate && !resumeCandidate.submittedSubmissionId && (
-              <div className="bg-[#0F1115] text-white rounded-2xl p-4 text-xs flex items-center gap-3">
-                <RotateCcw className="w-4 h-4 text-[#C6A86B] shrink-0" />
-                <span className="leading-relaxed">
-                  Saved attempt found for <strong>{resumeCandidate.studentName}</strong> (
-                  <code className="font-mono">{resumeCandidate.rollNumber}</code>) —{' '}
-                  {Object.keys(resumeCandidate.userAnswers || {}).length} answered,{' '}
-                  {Math.ceil(resumeCandidate.timeRemaining / 60)} min remaining.
-                </span>
-              </div>
-            )}
-
-            {/* Candidate Form */}
-            <form onSubmit={handleStartExam} className="space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block font-mono text-[10px] uppercase tracking-[0.16em] text-[#0F1115]/55 mb-1.5">
-                    Full Name *
-                  </label>
-                  <div className="relative">
-                    <User className="w-4 h-4 text-[#0F1115]/35 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      required
-                      value={studentName}
-                      onChange={(e) => setStudentName(e.target.value)}
-                      placeholder="Enter full name"
-                      className="w-full pl-10 pr-3 py-2.5 bg-white border border-[#0F1115]/15 focus:border-[#B59352] rounded-xl text-sm text-[#0F1115] focus:outline-none"
-                    />
+                  <div>
+                    <label className="block font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[#525B70] mb-1.5">
+                      Roll Number / ID *
+                    </label>
+                    <div className="relative">
+                      <Hash className="w-4 h-4 text-[#B58A38] absolute left-3 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        required
+                        value={rollNumber}
+                        onChange={(e) => handleRollNumberChange(e.target.value)}
+                        placeholder="e.g. 26JEE042"
+                        className="w-full pl-9 pr-3 py-2.5 bg-[#FAF8F4] focus:bg-white border border-[#E5DFD3] focus:border-[#0F1D3A] rounded-lg text-sm font-mono text-[#0F1D3A] placeholder-[#525B70]/50 focus:outline-none transition-colors"
+                      />
+                    </div>
                   </div>
                 </div>
 
                 <div>
-                  <label className="block font-mono text-[10px] uppercase tracking-[0.16em] text-[#0F1115]/55 mb-1.5">
-                    Roll Number / ID *
+                  <label className="block font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[#525B70] mb-1.5">
+                    Batch Name (optional)
                   </label>
                   <div className="relative">
-                    <Hash className="w-4 h-4 text-[#0F1115]/35 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                    <Users className="w-4 h-4 text-[#B58A38] absolute left-3 top-1/2 -translate-y-1/2" />
                     <input
                       type="text"
-                      required
-                      value={rollNumber}
-                      onChange={(e) => handleRollNumberChange(e.target.value)}
-                      placeholder="e.g. 26JEE042"
-                      className="w-full pl-10 pr-3 py-2.5 bg-white border border-[#0F1115]/15 focus:border-[#B59352] rounded-xl text-sm font-mono text-[#0F1115] focus:outline-none"
+                      value={batchName}
+                      onChange={(e) => setBatchName(e.target.value)}
+                      placeholder="e.g. Morning Star Batch / MPC-A"
+                      className="w-full pl-9 pr-3 py-2.5 bg-[#FAF8F4] focus:bg-white border border-[#E5DFD3] focus:border-[#0F1D3A] rounded-lg text-sm text-[#0F1D3A] placeholder-[#525B70]/50 focus:outline-none transition-colors"
                     />
                   </div>
                 </div>
-              </div>
 
-              <div>
-                <label className="block font-mono text-[10px] uppercase tracking-[0.16em] text-[#0F1115]/55 mb-1.5">
-                  Batch Name (optional)
-                </label>
-                <div className="relative">
-                  <Users className="w-4 h-4 text-[#0F1115]/35 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={batchName}
-                    onChange={(e) => setBatchName(e.target.value)}
-                    placeholder="e.g. Morning Star Batch / MPC-A"
-                    className="w-full pl-10 pr-3 py-2.5 bg-white border border-[#0F1115]/15 focus:border-[#B59352] rounded-xl text-sm text-[#0F1115] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                className="w-full py-3.5 bg-[#0F1115] hover:bg-[#1a1e26] text-[#FAF9F6] font-semibold rounded-full text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
-              >
-                {resumeCandidate?.submittedSubmissionId
-                  ? 'View My Submitted Scorecard'
-                  : resumeCandidate
-                  ? 'Resume Saved Test'
-                  : 'Enter Exam Center'}
-                <ArrowRight className="w-4 h-4 text-[#C6A86B]" />
-              </button>
-            </form>
+                <button
+                  type="submit"
+                  className="inst-navy-btn w-full py-3.5 rounded-lg text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {resumeCandidate?.submittedSubmissionId
+                    ? 'View My Submitted Scorecard'
+                    : resumeCandidate
+                    ? 'Resume Saved Test'
+                    : 'Enter Exam Hall'}
+                  <ArrowRight className="w-4 h-4 text-[#E6C77A]" />
+                </button>
+              </form>
+            </div>
           </div>
         </div>
       </div>

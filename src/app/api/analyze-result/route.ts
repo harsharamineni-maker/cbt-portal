@@ -1,12 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenAI } from '@google/genai';
 import { safeParseJson } from '@/lib/jsonSanitizer';
+import { verifyPublishedTestAndSubmission } from '@/lib/serverAuth';
 import { AISummary } from '@/lib/types';
 
 export const runtime = 'nodejs';
 export const maxDuration = 30;
 
+const MAX_PAYLOAD_BYTES = 16 * 1024;
+
 interface AnalyzeRequestBody {
+  testId: string;
+  submissionId: string;
   examTitle: string;
   score: number;
   maxScore: number;
@@ -44,26 +49,74 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const body = (await req.json()) as AnalyzeRequestBody;
-    if (!body || typeof body.score !== 'number') {
-      return NextResponse.json({ error: 'Invalid result payload.' }, { status: 400 });
+    const contentLengthHeader = Number(req.headers.get('content-length') || 0);
+    if (contentLengthHeader > MAX_PAYLOAD_BYTES) {
+      return NextResponse.json(
+        { error: 'Payload too large.' },
+        { status: 413 }
+      );
     }
 
-    // Compact prompt (< 400 tokens) using ONLY aggregated stats
+    const rawText = await req.text();
+    if (rawText.length > MAX_PAYLOAD_BYTES) {
+      return NextResponse.json(
+        { error: 'Payload too large.' },
+        { status: 413 }
+      );
+    }
+
+    let body: AnalyzeRequestBody;
+    try {
+      body = JSON.parse(rawText) as AnalyzeRequestBody;
+    } catch {
+      return NextResponse.json({ error: 'Invalid JSON body.' }, { status: 400 });
+    }
+
+    if (
+      !body ||
+      typeof body.score !== 'number' ||
+      typeof body.testId !== 'string' ||
+      !body.testId.trim() ||
+      typeof body.submissionId !== 'string' ||
+      !body.submissionId.trim()
+    ) {
+      return NextResponse.json(
+        { error: 'Valid testId, submissionId, and score are required.' },
+        { status: 400 }
+      );
+    }
+
+    // Verify published test + real submission record in Firestore via REST API
+    const verified = await verifyPublishedTestAndSubmission(
+      body.testId,
+      body.submissionId
+    );
+    if (!verified.ok) {
+      return NextResponse.json(
+        { error: verified.error || 'Unauthorized diagnosis request.' },
+        { status: 403 }
+      );
+    }
+
+    const safeTitle = String(body.examTitle || 'Mock Test').slice(0, 120);
     const subjectLine = (body.subjectBreakdown || [])
+      .slice(0, 10)
       .map(
         (s) =>
-          `${s.subject}: ${s.score}/${s.maxScore} (${s.accuracy}% acc, ${s.wrong}W/${s.skipped}S)`
+          `${String(s.subject).slice(0, 40)}: ${Number(s.score) || 0}/${Number(s.maxScore) || 0} (${Number(s.accuracy) || 0}% acc, ${Number(s.wrong) || 0}W/${Number(s.skipped) || 0}S)`
       )
       .join(' | ');
 
     const topicLine = (body.topicStats || [])
       .slice(0, 15)
-      .map((t) => `${t.topic}(${t.subject[0] || ''}): ${t.correct}C/${t.wrong}W/${t.skipped}S`)
+      .map(
+        (t) =>
+          `${String(t.topic).slice(0, 40)}(${String(t.subject || '')[0] || ''}): ${Number(t.correct) || 0}C/${Number(t.wrong) || 0}W/${Number(t.skipped) || 0}S`
+      )
       .join(', ');
 
-    const prompt = `Coach a student & parent after "${body.examTitle || 'Mock Test'}".
-Score: ${body.score}/${body.maxScore} | Acc: ${body.accuracy}% | NegLost: ${body.negativeMarksLost} | Time: ${body.timeTakenMinutes}/${body.durationMinutes}m.
+    const prompt = `Coach a student & parent after "${safeTitle}".
+Score: ${Number(body.score) || 0}/${Number(body.maxScore) || 0} | Acc: ${Number(body.accuracy) || 0}% | NegLost: ${Number(body.negativeMarksLost) || 0} | Time: ${Number(body.timeTakenMinutes) || 0}/${Number(body.durationMinutes) || 0}m.
 Subjects: ${subjectLine || 'N/A'}
 Topics: ${topicLine || 'N/A'}
 Return ONLY valid JSON with these 5 concise, encouraging, specific string fields (1-2 sentences each):
@@ -103,10 +156,10 @@ Return ONLY valid JSON with these 5 concise, encouraging, specific string fields
               parsed.weakestTopics?.trim() || 'Focus on the topics with the highest wrong/skipped counts above.',
             negativeMarkingImpact:
               parsed.negativeMarkingImpact?.trim() ||
-              `You lost ${body.negativeMarksLost} marks to incorrect attempts. Skip uncertain guesses.`,
+              `You lost ${Number(body.negativeMarksLost) || 0} marks to incorrect attempts. Skip uncertain guesses.`,
             timeStrategy:
               parsed.timeStrategy?.trim() ||
-              `You used ${body.timeTakenMinutes} of ${body.durationMinutes} minutes. Reserve the final 15 minutes for review.`,
+              `You used ${Number(body.timeTakenMinutes) || 0} of ${Number(body.durationMinutes) || 0} minutes. Reserve the final 15 minutes for review.`,
             actionPlan:
               parsed.actionPlan?.trim() ||
               'Day 1: Re-solve wrong questions. Day 2: Revise weak formulas. Day 3: Take a timed sectional drill.',

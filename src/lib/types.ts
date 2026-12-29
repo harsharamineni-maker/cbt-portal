@@ -184,3 +184,31 @@ export interface LocalAttemptState {
   submittedSubmissionId?: string;
   lastSavedAt: number;
 }
+
+// ── Teacher Access Control & Licensing ───────────────────────────────────────
+
+export type TeacherPlan = 'trial' | 'pay_per_test' | 'monthly' | 'exam_season' | 'custom';
+
+export type TeacherAccessStatus = 'active' | 'trial' | 'paused';
+
+export interface ApprovedTeacherRecord {
+  email: string; // lowercase doc ID
+  instituteName: string;
+  plan: TeacherPlan;
+  status: TeacherAccessStatus;
+  maxPdfs: number;
+  pdfsParsed: number;
+  expiresAt: number | null; // epoch ms
+  notes: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type TeacherGateReason =
+  | 'ok'
+  | 'super_admin'
+  | 'unauthenticated'
+  | 'pending'
+  | 'paused'
+  | 'expired'
+  | 'limit_reached';

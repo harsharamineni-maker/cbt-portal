@@ -17,6 +17,7 @@ import { mockQuestions } from '@/lib/data';
 import UploadPage from '@/components/UploadPage';
 import { DiagramCropModal } from '@/components/DiagramCropModal';
 import { BulkAnswerKeyModal } from '@/components/BulkAnswerKeyModal';
+import { TeacherAccessGate } from '@/components/institutional/TeacherAccessGate';
 import {
   ExamPreset,
   InstituteProfile,
@@ -46,7 +47,16 @@ const FIRESTORE_SAFE_LIMIT = 900 * 1024; // Leave headroom under 1 MB Firestore 
 
 export default function AdminCreateTestPage() {
   const router = useRouter();
-  const { user, loading: authLoading, isFirebaseConfigured } = useTeacherAuth();
+  const {
+    user,
+    loading: authLoading,
+    isFirebaseConfigured,
+    accessRecord,
+    accessAllowed,
+    gateReason,
+    gateMessage,
+    refreshAccess,
+  } = useTeacherAuth();
 
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [institute, setInstitute] = useState<InstituteProfile | null>(null);
@@ -288,86 +298,98 @@ export default function AdminCreateTestPage() {
 
   if (authLoading || (!user && isFirebaseConfigured)) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50">
-        <Loader2 className="w-8 h-8 animate-spin text-[#B59352]" />
+      <div className="min-h-screen bg-[#FAF8F4] flex items-center justify-center">
+        <Loader2 className="w-8 h-8 animate-spin text-[#B58A38]" />
       </div>
     );
   }
 
+  // Enforce Approved Teacher Whitelist Gate before creating/uploading PDFs
+  if (user && !accessAllowed) {
+    return (
+      <TeacherAccessGate
+        email={user.email || ''}
+        reason={gateReason}
+        message={gateMessage}
+        record={accessRecord}
+        onRefresh={refreshAccess}
+      />
+    );
+  }
+
   return (
-    <div className="min-h-screen bg-[#F7F5F0] text-[#0F1115] pb-28">
-      {/* Obsidian Top Bar */}
-      <header className="bg-[#0F1115] text-white sticky top-0 z-30 border-b border-white/10">
-        <div className="max-w-6xl mx-auto px-5 md:px-8 py-4 flex items-center justify-between gap-4">
+    <div className="min-h-screen bg-[#FAF8F4] text-[#0F1D3A] pb-24">
+      {/* Sticky Daylight Header + Clean 3-Step Academic Rail */}
+      <header className="sticky top-0 z-30 bg-[#FAF8F4]/95 backdrop-blur-md border-b border-[#E5DFD3]">
+        <div className="max-w-6xl mx-auto px-4 md:px-8 h-16 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <Link
               href="/admin"
-              className="p-2 rounded-full bg-white/10 hover:bg-white/15 text-white/75 hover:text-white transition-colors"
-              title="Back to workspace"
+              className="p-2 rounded-lg border border-[#E5DFD3] bg-white hover:border-[#0F1D3A] text-[#525B70] hover:text-[#0F1D3A] transition-colors"
+              title="Back to dashboard"
             >
               <ArrowLeft className="w-4 h-4" />
             </Link>
             <div>
-              <h1 className="text-sm md:text-base font-semibold leading-tight">
+              <h1 className="font-display text-lg md:text-xl font-semibold leading-tight text-[#0F1D3A]">
                 Test Builder
               </h1>
-              <p className="text-[11px] font-mono text-white/45">
-                Step {step} / 3 ·{' '}
-                {step === 1
-                  ? 'Configuration'
-                  : step === 2
-                  ? 'Upload Paper PDF'
-                  : 'Review & Publish'}
+              <p className="text-[10px] font-mono text-[#525B70]">
+                Step {step} of 3 · {step === 1 ? 'Exam Setup' : step === 2 ? 'PDF & AI Parse' : 'Review & Publish'}
               </p>
             </div>
           </div>
 
-          <div className="hidden sm:flex items-center gap-1.5 text-[11px] font-mono">
+          <div className="hidden sm:flex items-center gap-2 text-xs font-semibold">
             {[
-              { n: 1, label: '01 Details' },
-              { n: 2, label: '02 Upload' },
-              { n: 3, label: '03 Review' },
-            ].map((s) => (
-              <button
-                key={s.n}
-                type="button"
-                disabled={s.n === 3 && questions.length === 0}
-                onClick={() => setStep(s.n as 1 | 2 | 3)}
-                className={`px-3 py-1.5 rounded-full transition-colors disabled:opacity-35 cursor-pointer ${
-                  step === s.n
-                    ? 'bg-[#C6A86B] text-[#0F1115] font-bold'
-                    : step > s.n
-                    ? 'bg-white/10 text-emerald-300'
-                    : 'bg-transparent text-white/45'
-                }`}
-              >
-                {s.label}
-              </button>
+              { n: 1, label: '1. Exam Setup' },
+              { n: 2, label: '2. PDF & AI Parse' },
+              { n: 3, label: '3. Review & Publish' },
+            ].map((s, idx) => (
+              <React.Fragment key={s.n}>
+                <button
+                  type="button"
+                  disabled={s.n === 3 && questions.length === 0}
+                  onClick={() => setStep(s.n as 1 | 2 | 3)}
+                  className={`px-3.5 py-1.5 rounded-lg transition-all disabled:opacity-40 cursor-pointer border ${
+                    step === s.n
+                      ? 'bg-[#0F1D3A] text-white border-[#0F1D3A]'
+                      : step > s.n
+                      ? 'bg-emerald-50 text-[#15803D] border-emerald-200'
+                      : 'bg-white text-[#525B70] border-[#E5DFD3] hover:border-[#0F1D3A]'
+                  }`}
+                >
+                  {s.label}
+                </button>
+                {idx < 2 && <span className="w-4 h-[1px] bg-[#C89D46]" />}
+              </React.Fragment>
             ))}
           </div>
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-4 md:px-6 py-6 md:py-8">
+      <main className="max-w-5xl mx-auto px-4 md:px-6 pt-8">
         {error && (
-          <div className="mb-5 bg-red-50 border border-red-200 rounded-xl p-4 text-sm text-red-700 flex items-start gap-2.5">
-            <AlertTriangle className="w-5 h-5 shrink-0 mt-0.5" />
+          <div className="mb-5 bg-rose-50 border border-rose-200 rounded-xl p-4 text-xs text-[#BE123C] flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{error}</span>
           </div>
         )}
 
         {/* ── STEP 1: Configure Exam Details & Preset ── */}
         {step === 1 && (
-          <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6 md:p-8 space-y-6">
+          <div className="inst-card rounded-2xl p-6 md:p-8 space-y-6">
             <div>
-              <h2 className="text-xl font-black text-slate-800">1. Exam Details &amp; Pattern</h2>
-              <p className="text-sm text-slate-500 mt-1">
-                Pick an exam preset or customize duration and marking scheme.
+              <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.18em] text-[#B58A38]">
+                Step 01 • Exam Setup
               </p>
+              <h2 className="font-display text-3xl font-semibold text-[#0F1D3A] mt-0.5">
+                Exam Details &amp; Pattern
+              </h2>
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-600 uppercase tracking-wide mb-1.5">
+              <label className="block font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[#525B70] mb-1.5">
                 Test Title *
               </label>
               <input
@@ -375,12 +397,12 @@ export default function AdminCreateTestPage() {
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="e.g. Sunday JEE Main Full Mock #12"
-                className="w-full border border-slate-300 rounded-xl px-4 py-3 text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#B59352]"
+                className="w-full bg-[#FAF8F4] focus:bg-white border border-[#E5DFD3] focus:border-[#0F1D3A] rounded-lg px-4 py-3 text-sm font-medium text-[#0F1D3A] placeholder-[#525B70]/50 focus:outline-none"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-600 uppercase tracking-wide mb-2">
+              <label className="block font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[#525B70] mb-2">
                 Exam Preset
               </label>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -391,15 +413,15 @@ export default function AdminCreateTestPage() {
                       key={p.id}
                       type="button"
                       onClick={() => handleSelectPreset(p.id)}
-                      className={`text-left p-4 rounded-xl border-2 transition-all ${
+                      className={`text-left p-4 rounded-xl border transition-all cursor-pointer ${
                         active
-                          ? 'border-[#0F1115] bg-[#FAF9F6] shadow-xs'
-                          : 'border-slate-200 hover:border-slate-300 bg-white'
+                          ? 'border-[#0F1D3A] border-t-[3px] border-t-[#C89D46] bg-[#FBF6EA]/60'
+                          : 'border-[#E5DFD3] hover:border-[#C89D46] bg-white'
                       }`}
                     >
-                      <p className="font-bold text-slate-800 text-sm">{p.label}</p>
-                      <p className="text-xs text-[#B59352] font-semibold mt-0.5">{p.shortLabel}</p>
-                      <p className="text-[11px] text-slate-500 mt-1.5">{p.description}</p>
+                      <p className="font-semibold text-[#0F1D3A] text-sm">{p.label}</p>
+                      <p className="font-mono text-[11px] font-semibold text-[#B58A38] mt-0.5">{p.shortLabel}</p>
+                      <p className="text-[11px] text-[#525B70] mt-1.5">{p.description}</p>
                     </button>
                   );
                 })}
@@ -408,7 +430,7 @@ export default function AdminCreateTestPage() {
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
               <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1">
+                <label className="block font-mono text-[10px] font-semibold uppercase text-[#525B70] mb-1">
                   Duration (min)
                 </label>
                 <input
@@ -417,11 +439,11 @@ export default function AdminCreateTestPage() {
                   max={360}
                   value={durationMinutes}
                   onChange={(e) => setDurationMinutes(Math.max(5, Number(e.target.value) || 60))}
-                  className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-800"
+                  className="w-full bg-[#FAF8F4] focus:bg-white border border-[#E5DFD3] focus:border-[#0F1D3A] rounded-lg px-3 py-2 text-sm font-mono text-[#0F1D3A]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-green-700 mb-1">
+                <label className="block font-mono text-[10px] font-semibold uppercase text-[#15803D] mb-1">
                   Correct (+Marks)
                 </label>
                 <input
@@ -432,11 +454,11 @@ export default function AdminCreateTestPage() {
                   onChange={(e) =>
                     setMarkingScheme((m) => ({ ...m, correct: Math.max(0, Number(e.target.value)) }))
                   }
-                  className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-800"
+                  className="w-full bg-[#FAF8F4] focus:bg-white border border-[#E5DFD3] focus:border-[#0F1D3A] rounded-lg px-3 py-2 text-sm font-mono text-[#0F1D3A]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-red-600 mb-1">
+                <label className="block font-mono text-[10px] font-semibold uppercase text-[#BE123C] mb-1">
                   Wrong (−Penalty)
                 </label>
                 <input
@@ -447,11 +469,11 @@ export default function AdminCreateTestPage() {
                   onChange={(e) =>
                     setMarkingScheme((m) => ({ ...m, wrong: Math.max(0, Number(e.target.value)) }))
                   }
-                  className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-800"
+                  className="w-full bg-[#FAF8F4] focus:bg-white border border-[#E5DFD3] focus:border-[#0F1D3A] rounded-lg px-3 py-2 text-sm font-mono text-[#0F1D3A]"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-600 mb-1">
+                <label className="block font-mono text-[10px] font-semibold uppercase text-[#525B70] mb-1">
                   Skipped Marks
                 </label>
                 <input
@@ -460,18 +482,21 @@ export default function AdminCreateTestPage() {
                   onChange={(e) =>
                     setMarkingScheme((m) => ({ ...m, unattempted: Number(e.target.value) || 0 }))
                   }
-                  className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-800"
+                  className="w-full bg-[#FAF8F4] focus:bg-white border border-[#E5DFD3] focus:border-[#0F1D3A] rounded-lg px-3 py-2 text-sm font-mono text-[#0F1D3A]"
                 />
               </div>
             </div>
 
-            {/* Optional Numerical Negative Marking Toggle */}
-            <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-50 border border-slate-200 rounded-xl px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 bg-[#FAF8F4] border border-[#E5DFD3] rounded-xl px-4 py-3.5">
               <div>
-                <p className="text-xs font-bold text-slate-700">Numerical Value (Section B) Negative Marking</p>
-                <p className="text-[11px] text-slate-500">Choose whether wrong numerical/integer answers deduct −1 or 0.</p>
+                <p className="text-xs font-semibold text-[#0F1D3A]">
+                  Numerical Value (Section B) Negative Marking
+                </p>
+                <p className="text-[11px] text-[#525B70]">
+                  Choose whether wrong numerical/integer answers deduct −1 or 0.
+                </p>
               </div>
-              <div className="inline-flex rounded-lg border border-slate-300 p-0.5 bg-white text-xs font-bold">
+              <div className="inline-flex rounded-lg border border-[#E5DFD3] p-0.5 bg-[#F3EFE6] text-xs font-semibold">
                 {[
                   { label: '−1 Penalty', val: 1 },
                   { label: '0 (No Neg)', val: 0 },
@@ -482,8 +507,8 @@ export default function AdminCreateTestPage() {
                       key={opt.val}
                       type="button"
                       onClick={() => setMarkingScheme((m) => ({ ...m, numericalWrong: opt.val }))}
-                      className={`px-3 py-1 rounded-md transition-colors ${
-                        active ? 'bg-slate-900 text-white' : 'text-slate-600 hover:bg-slate-100'
+                      className={`px-3.5 py-1 rounded-md transition-colors cursor-pointer ${
+                        active ? 'bg-[#0F1D3A] text-white' : 'text-[#525B70] hover:text-[#0F1D3A]'
                       }`}
                     >
                       {opt.label}
@@ -494,14 +519,14 @@ export default function AdminCreateTestPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-bold text-slate-600 uppercase tracking-wide mb-1.5">
+              <label className="block font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[#525B70] mb-1.5">
                 Student Instructions
               </label>
               <textarea
                 rows={4}
                 value={instructions}
                 onChange={(e) => setInstructions(e.target.value)}
-                className="w-full border border-slate-300 rounded-xl px-4 py-2.5 text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#B59352]"
+                className="w-full bg-[#FAF8F4] focus:bg-white border border-[#E5DFD3] focus:border-[#0F1D3A] rounded-lg px-4 py-2.5 text-sm text-[#0F1D3A] focus:outline-none"
               />
             </div>
 
@@ -516,10 +541,10 @@ export default function AdminCreateTestPage() {
                   setError('');
                   setStep(2);
                 }}
-                className="inline-flex items-center gap-2 bg-[#0F1115] hover:bg-[#1a1e26] text-[#FAF9F6] font-semibold px-6 py-3 rounded-full text-sm transition-colors cursor-pointer"
+                className="inst-navy-btn inline-flex items-center gap-2 px-7 py-3 rounded-lg text-sm font-semibold cursor-pointer"
               >
-                Next: Upload Question PDF
-                <ArrowRight className="w-4 h-4" />
+                Next: PDF &amp; AI Parse
+                <ArrowRight className="w-4 h-4 text-[#E6C77A]" />
               </button>
             </div>
           </div>
@@ -527,12 +552,16 @@ export default function AdminCreateTestPage() {
 
         {/* ── STEP 2: Upload Question PDF ── */}
         {step === 2 && (
-          <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-6 md:p-8 space-y-6">
+          <div className="inst-card rounded-2xl p-6 md:p-8 space-y-6">
             <div className="text-center">
-              <h2 className="text-xl font-black text-slate-800">2. Upload Question Paper PDF</h2>
-              <p className="text-sm text-slate-500 mt-1">
-                Gemini AI extracts questions, LaTeX, topics &amp; diagram hints. Attach an optional
-                answer key now or paste it in Step 3.
+              <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.18em] text-[#B58A38]">
+                Step 02 • PDF &amp; AI Parse
+              </p>
+              <h2 className="font-display text-3xl font-semibold text-[#0F1D3A] mt-0.5">
+                Upload Question Paper PDF
+              </h2>
+              <p className="text-xs md:text-sm text-[#525B70] mt-1">
+                Pages render at 2.0× locally. Diagrams &amp; Organic Chemistry options auto-crop in seconds.
               </p>
             </div>
 
@@ -543,16 +572,17 @@ export default function AdminCreateTestPage() {
                 if (pdfFile) setSourcePdfFile(pdfFile);
                 setError('');
                 setStep(3);
+                void refreshAccess();
               }}
             />
 
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-100">
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-[#E5DFD3]">
               <button
                 type="button"
                 onClick={() => setStep(1)}
-                className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-600 hover:text-slate-800"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#525B70] hover:text-[#0F1D3A] cursor-pointer"
               >
-                <ArrowLeft className="w-4 h-4" /> Back to Details
+                <ArrowLeft className="w-4 h-4" /> Back to Setup
               </button>
 
               <div className="flex items-center gap-3">
@@ -562,9 +592,9 @@ export default function AdminCreateTestPage() {
                     setQuestions(mockQuestions.map((q) => ({ ...q })));
                     setStep(3);
                   }}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-700 hover:bg-slate-50"
+                  className="inst-outline-btn inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold cursor-pointer"
                 >
-                  <BookOpen className="w-3.5 h-3.5 text-[#B59352]" />
+                  <BookOpen className="w-3.5 h-3.5 text-[#B58A38]" />
                   Load Sample Questions
                 </button>
 
@@ -572,10 +602,10 @@ export default function AdminCreateTestPage() {
                   <button
                     type="button"
                     onClick={() => setStep(3)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#0F1115] text-[#FAF9F6] rounded-full text-xs font-semibold hover:bg-[#1a1e26] cursor-pointer"
+                    className="inst-navy-btn inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold cursor-pointer"
                   >
                     Skip to Review ({questions.length} Qs)
-                    <ArrowRight className="w-3.5 h-3.5" />
+                    <ArrowRight className="w-3.5 h-3.5 text-[#E6C77A]" />
                   </button>
                 )}
               </div>
@@ -583,43 +613,35 @@ export default function AdminCreateTestPage() {
           </div>
         )}
 
-        {/* ── STEP 3: Quick-Edit Review Screen ── */}
+        {/* ── STEP 3: Quick-Edit Review Screen (crisp white cards for Chemistry & KaTeX) ── */}
         {step === 3 && (
           <div className="space-y-5">
-            {/* Sticky Action Summary Bar */}
-            <div className="bg-white border border-slate-200 rounded-2xl shadow-sm p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="inst-card rounded-2xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div className="space-y-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="font-black text-slate-800 text-lg">{title}</h2>
-                  <span className="text-xs font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                  <h2 className="font-display text-2xl font-semibold text-[#0F1D3A]">
+                    {title}
+                  </h2>
+                  <span className="font-mono text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-[#F3EFE6] border border-[#E5DFD3] text-[#0F1D3A]">
                     {questions.length} Qs
-                  </span>
-                  <span
-                    className={`text-xs font-bold px-2 py-0.5 rounded-full ${
-                      estimatedBytes > FIRESTORE_SAFE_LIMIT
-                        ? 'bg-red-100 text-red-700'
-                        : 'bg-green-100 text-green-700'
-                    }`}
-                  >
-                    {Math.round(estimatedBytes / 1024)} / 900 KB
                   </span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   {missingKeyCount > 0 ? (
-                    <span className="inline-flex items-center gap-1 font-bold text-amber-800 bg-amber-100 px-2.5 py-0.5 rounded-full">
+                    <span className="inline-flex items-center gap-1 font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full">
                       <AlertTriangle className="w-3.5 h-3.5" />
                       {missingKeyCount} missing answer key
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1 font-bold text-green-700 bg-green-100 px-2.5 py-0.5 rounded-full">
+                    <span className="inline-flex items-center gap-1 font-semibold text-[#15803D] bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       All answers keyed
                     </span>
                   )}
                   {diagramHintCount > 0 && (
-                    <span className="inline-flex items-center gap-1 font-bold text-blue-700 bg-blue-100 px-2.5 py-0.5 rounded-full">
+                    <span className="inline-flex items-center gap-1 font-semibold text-[#8F6B24] bg-[#FBF6EA] border border-[#C89D46]/45 px-2.5 py-0.5 rounded-full">
                       <ImageIcon className="w-3.5 h-3.5" />
-                      {diagramHintCount} diagram{diagramHintCount > 1 ? 's' : ''} to crop
+                      {diagramHintCount} diagram{diagramHintCount > 1 ? 's' : ''} to check
                     </span>
                   )}
                 </div>
@@ -629,40 +651,18 @@ export default function AdminCreateTestPage() {
                 <button
                   type="button"
                   onClick={() => setBulkModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-amber-50 hover:bg-amber-100 border border-amber-300 text-amber-900 font-bold text-xs rounded-xl transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#FBF6EA] hover:bg-[#f4e9cc] border border-[#C89D46]/50 text-[#8F6B24] font-semibold text-xs rounded-lg cursor-pointer"
                 >
                   <KeyRound className="w-3.5 h-3.5" />
-                  Bulk Paste Answer Key
+                  Bulk Paste Keys
                 </button>
                 <button
                   type="button"
                   onClick={handleAddQuestion}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl transition-colors"
+                  className="inst-outline-btn inline-flex items-center gap-1.5 px-3.5 py-2 font-semibold text-xs rounded-lg cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   Add Q
-                </button>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => handleSaveTest('draft')}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-bold text-xs rounded-xl transition-colors disabled:opacity-50"
-                >
-                  <Save className="w-3.5 h-3.5" />
-                  Save Draft
-                </button>
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => handleSaveTest('published')}
-                  className="inline-flex items-center gap-1.5 px-4 py-2 bg-[#0F1115] hover:bg-[#1a1e26] text-[#FAF9F6] font-semibold text-xs rounded-full transition-colors disabled:opacity-50 cursor-pointer"
-                >
-                  {saving ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <Rocket className="w-3.5 h-3.5" />
-                  )}
-                  Publish Test
                 </button>
               </div>
             </div>
@@ -686,10 +686,10 @@ export default function AdminCreateTestPage() {
                   key={pill.key}
                   type="button"
                   onClick={() => setFilterMode(pill.key)}
-                  className={`px-3 py-1.5 rounded-full text-xs font-bold transition-colors border ${
+                  className={`px-3.5 py-1.5 rounded-full text-xs font-semibold transition-colors border cursor-pointer ${
                     filterMode === pill.key
-                      ? 'bg-[#0F1115] text-[#FAF9F6] border-[#0F1115]'
-                      : 'bg-white text-[#0F1115]/70 border-[#0F1115]/12 hover:border-[#0F1115]/35'
+                      ? 'bg-[#0F1D3A] text-white border-[#0F1D3A]'
+                      : 'bg-white text-[#525B70] border-[#E5DFD3] hover:border-[#0F1D3A] hover:text-[#0F1D3A]'
                   }`}
                 >
                   {pill.label}
@@ -697,7 +697,7 @@ export default function AdminCreateTestPage() {
               ))}
             </div>
 
-            {/* Editable Question Cards */}
+            {/* Editable White Question Cards */}
             <div className="space-y-4">
               {filteredQuestions.map(({ q, globalIdx }) => {
                 const qType = getQuestionType(q);
@@ -706,20 +706,20 @@ export default function AdminCreateTestPage() {
                 return (
                   <div
                     key={q.id}
-                    className={`bg-white rounded-2xl border-2 p-5 shadow-sm space-y-4 ${
-                      isMissing ? 'border-amber-300' : 'border-slate-200'
+                    className={`inst-card rounded-2xl p-5 space-y-4 ${
+                      isMissing ? 'border-amber-300 ring-1 ring-amber-200' : ''
                     }`}
                   >
                     {/* Card Header */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                    <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E5DFD3]">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-black text-slate-800 text-sm">
+                        <span className="font-mono font-bold text-[#0F1D3A] text-sm tabular-nums">
                           #{globalIdx + 1}
                         </span>
                         <select
                           value={q.subject}
                           onChange={(e) => updateQuestion(q.id, { subject: e.target.value })}
-                          className="text-xs font-semibold bg-[#F7F5F0] text-[#0F1115] border border-[#0F1115]/15 rounded-lg px-2 py-1"
+                          className="text-xs font-semibold bg-[#FAF8F4] text-[#0F1D3A] border border-[#E5DFD3] rounded-lg px-2 py-1 focus:outline-none focus:border-[#0F1D3A]"
                         >
                           {['Physics', 'Chemistry', 'Mathematics', 'Biology', 'Botany', 'Zoology', 'General'].map(
                             (sub) => (
@@ -738,16 +738,18 @@ export default function AdminCreateTestPage() {
                               questionNumber: Math.max(1, parseInt(e.target.value, 10) || 1),
                             })
                           }
-                          className="w-14 text-xs font-bold border border-slate-200 rounded-lg px-2 py-1"
+                          className="w-14 text-xs font-mono font-bold bg-[#FAF8F4] text-[#0F1D3A] border border-[#E5DFD3] rounded-lg px-2 py-1 focus:outline-none focus:border-[#0F1D3A] tabular-nums"
                           title="Subject question number"
                         />
                         {/* One-Click MCQ / NUMERICAL Toggle */}
-                        <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[11px] font-bold">
+                        <div className="inline-flex rounded-lg border border-[#E5DFD3] bg-[#F3EFE6] p-0.5 text-[11px] font-bold">
                           <button
                             type="button"
                             onClick={() => toggleQuestionType(q, 'MCQ')}
-                            className={`px-2 py-0.5 rounded-md transition-colors ${
-                              qType === 'MCQ' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'
+                            className={`px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+                              qType === 'MCQ'
+                                ? 'bg-[#0F1D3A] text-white'
+                                : 'text-[#525B70] hover:text-[#0F1D3A]'
                             }`}
                           >
                             MCQ
@@ -755,8 +757,10 @@ export default function AdminCreateTestPage() {
                           <button
                             type="button"
                             onClick={() => toggleQuestionType(q, 'NUMERICAL')}
-                            className={`px-2 py-0.5 rounded-md transition-colors ${
-                              qType === 'NUMERICAL' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-500'
+                            className={`px-2 py-0.5 rounded-md transition-colors cursor-pointer ${
+                              qType === 'NUMERICAL'
+                                ? 'bg-[#0F1D3A] text-white'
+                                : 'text-[#525B70] hover:text-[#0F1D3A]'
                             }`}
                           >
                             NUMERICAL
@@ -767,10 +771,10 @@ export default function AdminCreateTestPage() {
                           value={q.topic || ''}
                           onChange={(e) => updateQuestion(q.id, { topic: e.target.value })}
                           placeholder="Topic (e.g. Electrostatics)"
-                          className="text-xs border border-slate-200 rounded-lg px-2.5 py-1 text-slate-600 w-40"
+                          className="text-xs bg-[#FAF8F4] border border-[#E5DFD3] rounded-lg px-2.5 py-1 text-[#0F1D3A] placeholder:text-[#525B70]/55 w-40 focus:outline-none focus:border-[#0F1D3A]"
                         />
                         {isMissing && (
-                          <span className="inline-flex items-center gap-1 text-[11px] font-bold bg-amber-100 text-amber-800 px-2 py-0.5 rounded-full">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200 px-2 py-0.5 rounded-full">
                             <AlertTriangle className="w-3 h-3" /> Needs Answer Key
                           </span>
                         )}
@@ -784,7 +788,7 @@ export default function AdminCreateTestPage() {
                             setCropTargetOption(null);
                             setCropQuestion(q);
                           }}
-                          className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 disabled:opacity-40"
+                          className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-lg bg-[#FBF6EA] hover:bg-[#f4e9cc] text-[#8F6B24] border border-[#C89D46]/50 disabled:opacity-40 cursor-pointer"
                           title={
                             sourcePdfFile
                               ? 'Open PDF diagram cropper'
@@ -797,7 +801,7 @@ export default function AdminCreateTestPage() {
                         <button
                           type="button"
                           onClick={() => handleDeleteQuestion(q.id)}
-                          className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg"
+                          className="p-1.5 text-[#525B70] hover:text-[#BE123C] hover:bg-rose-50 rounded-lg cursor-pointer"
                           title="Delete question"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -809,16 +813,17 @@ export default function AdminCreateTestPage() {
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div>
                         <div className="flex items-center justify-between mb-1">
-                          <label className="text-[11px] font-bold uppercase text-slate-500">
+                          <label className="text-[11px] font-bold uppercase text-[#525B70]">
                             {q.segments && q.segments.length > 0
                               ? 'Question Text (edit overrides segments)'
                               : 'Question Text'}
                           </label>
-                          <label className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 cursor-pointer">
+                          <label className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[#525B70] cursor-pointer">
                             <input
                               type="checkbox"
                               checked={Boolean(q.isLatex)}
                               onChange={(e) => updateQuestion(q.id, { isLatex: e.target.checked })}
+                              className="accent-[#0F1D3A]"
                             />
                             Pure LaTeX
                           </label>
@@ -838,15 +843,15 @@ export default function AdminCreateTestPage() {
                               segments: null,
                             })
                           }
-                          className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm text-slate-800 font-mono focus:outline-none focus:ring-2 focus:ring-[#B59352]"
+                          className="w-full bg-[#FAF8F4] focus:bg-white border border-[#E5DFD3] rounded-lg px-3 py-2 text-sm text-[#0F1D3A] font-mono focus:outline-none focus:border-[#0F1D3A]"
                         />
                       </div>
 
                       <div>
-                        <p className="text-[11px] font-bold uppercase text-slate-500 mb-1">
+                        <p className="text-[11px] font-bold uppercase text-[#525B70] mb-1">
                           Live Preview
                         </p>
-                        <div className="border border-slate-200 bg-slate-50 rounded-xl p-3 text-sm text-slate-800 min-h-[68px] overflow-x-auto">
+                        <div className="border border-[#E5DFD3] bg-white rounded-lg p-3 text-sm text-slate-900 min-h-[68px] overflow-x-auto">
                           {q.segments && q.segments.length > 0 ? (
                             q.segments.map((seg, i) =>
                               seg.type === 'math' ? (
@@ -870,7 +875,7 @@ export default function AdminCreateTestPage() {
 
                     {/* Diagram preview or hint */}
                     {(q.imageUrl || (q.hasImage && q.imageDescription)) && (
-                      <div className="flex flex-wrap items-center gap-4 bg-blue-50 border border-blue-200 rounded-xl p-3">
+                      <div className="flex flex-wrap items-center gap-4 bg-[#FAF8F4] border border-[#E5DFD3] rounded-lg p-3">
                         {q.imageUrl ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
@@ -879,10 +884,11 @@ export default function AdminCreateTestPage() {
                             className="h-20 w-auto object-contain rounded bg-white border border-slate-200 p-1"
                           />
                         ) : (
-                          <div className="flex items-center gap-2 text-xs text-blue-800">
-                            <ImageIcon className="w-4 h-4 shrink-0" />
+                          <div className="flex items-center gap-2 text-xs text-[#334155]">
+                            <ImageIcon className="w-4 h-4 shrink-0 text-[#B58A38]" />
                             <span>
-                              <strong>Diagram hint:</strong> {q.imageDescription}
+                              <strong className="text-[#0F1D3A]">Diagram hint:</strong>{' '}
+                              {q.imageDescription}
                             </span>
                           </div>
                         )}
@@ -891,9 +897,9 @@ export default function AdminCreateTestPage() {
 
                     {/* Answer Section: MCQ Options OR Numerical Value Key */}
                     {qType === 'NUMERICAL' ? (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-[#FAF8F4] border border-[#E5DFD3] rounded-lg p-3.5">
                         <div>
-                          <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                          <label className="block text-[11px] font-bold uppercase text-[#525B70] mb-1">
                             Correct Numeric Answer
                           </label>
                           <input
@@ -910,11 +916,11 @@ export default function AdminCreateTestPage() {
                               });
                             }}
                             placeholder="e.g. 15, 2.5, -4"
-                            className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#B59352]"
+                            className="w-full bg-white border border-[#E5DFD3] rounded-lg px-3 py-2 text-sm font-mono font-bold text-[#0F1D3A] placeholder:text-[#525B70]/50 focus:outline-none focus:border-[#0F1D3A]"
                           />
                         </div>
                         <div>
-                          <label className="block text-[11px] font-bold uppercase text-slate-600 mb-1">
+                          <label className="block text-[11px] font-bold uppercase text-[#525B70] mb-1">
                             Decimal Tolerance (±)
                           </label>
                           <input
@@ -927,9 +933,9 @@ export default function AdminCreateTestPage() {
                                 answerTolerance: Math.max(0, Number(e.target.value) || 0),
                               })
                             }
-                            className="w-full bg-white border border-slate-300 rounded-lg px-3 py-2 text-sm font-mono text-slate-800"
+                            className="w-full bg-white border border-[#E5DFD3] rounded-lg px-3 py-2 text-sm font-mono text-[#0F1D3A] focus:outline-none focus:border-[#0F1D3A]"
                           />
-                          <p className="text-[10px] text-slate-500 mt-1">
+                          <p className="text-[10px] text-[#525B70] mt-1">
                             0 for exact integer match · 0.01 recommended for decimals
                           </p>
                         </div>
@@ -943,10 +949,10 @@ export default function AdminCreateTestPage() {
                         return (
                           <div
                             key={opt.id}
-                            className={`flex flex-col gap-2 p-2.5 rounded-xl border ${
+                            className={`flex flex-col gap-2 p-2.5 rounded-lg border transition-colors ${
                               isCorrect
-                                ? 'border-green-400 bg-green-50'
-                                : 'border-slate-200 bg-slate-50'
+                                ? 'border-emerald-300 bg-emerald-50/70'
+                                : 'border-[#E5DFD3] bg-[#FAF8F4]'
                             }`}
                           >
                             <div className="flex items-center gap-2">
@@ -961,8 +967,8 @@ export default function AdminCreateTestPage() {
                                 }
                                 className={`w-7 h-7 rounded-full text-xs font-black shrink-0 transition-colors cursor-pointer ${
                                   isCorrect
-                                    ? 'bg-green-600 text-white'
-                                    : 'bg-white border border-slate-300 text-slate-600 hover:border-green-500'
+                                    ? 'bg-[#15803D] text-white'
+                                    : 'bg-white border border-[#E5DFD3] text-[#525B70] hover:border-[#15803D]'
                                 }`}
                                 title={`Mark option ${opt.id} as correct`}
                               >
@@ -973,15 +979,15 @@ export default function AdminCreateTestPage() {
                                 value={opt.text}
                                 onChange={(e) => updateOptionText(q.id, opt.id, e.target.value)}
                                 placeholder={optImg ? '(Visual option image)' : `Option ${opt.id} text`}
-                                className="flex-1 bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-xs text-slate-800 min-w-0"
+                                className="flex-1 bg-white border border-[#E5DFD3] rounded-lg px-2.5 py-1 text-xs text-[#0F1D3A] placeholder:text-[#525B70]/50 min-w-0 focus:outline-none focus:border-[#0F1D3A]"
                               />
                               <button
                                 type="button"
                                 onClick={() => toggleOptionLatex(q.id, opt.id)}
                                 className={`text-[10px] font-bold px-1.5 py-1 rounded border shrink-0 cursor-pointer ${
                                   opt.isLatex
-                                    ? 'bg-[#0F1115] text-[#C6A86B] border-[#0F1115]'
-                                    : 'bg-white text-slate-400 border-slate-200'
+                                    ? 'bg-[#0F1D3A] text-[#E6C77A] border-[#0F1D3A]'
+                                    : 'bg-white text-[#525B70] border-[#E5DFD3] hover:text-[#0F1D3A]'
                                 }`}
                                 title="Toggle LaTeX rendering for this option"
                               >
@@ -994,7 +1000,7 @@ export default function AdminCreateTestPage() {
                                   setCropTargetOption(optId);
                                   setCropQuestion(q);
                                 }}
-                                className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 disabled:opacity-35 shrink-0 cursor-pointer"
+                                className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded border border-[#C89D46]/50 bg-[#FBF6EA] text-[#8F6B24] hover:bg-[#f4e9cc] disabled:opacity-35 shrink-0 cursor-pointer"
                                 title={
                                   sourcePdfFile
                                     ? optImg
@@ -1031,26 +1037,26 @@ export default function AdminCreateTestPage() {
               <button
                 type="button"
                 onClick={() => setStep(2)}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0F1115]/60 hover:text-[#0F1115] cursor-pointer"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#525B70] hover:text-[#0F1D3A] transition-colors cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5" /> Re-upload PDF
               </button>
             </div>
 
-            {/* Floating Liquid Glass Publish Dock */}
-            <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-30 w-[calc(100%-2rem)] max-w-4xl">
-              <div className="liquid-glass rounded-full px-4 md:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-3 text-xs font-mono tabular-nums text-[#0F1115]/75">
+            {/* Sticky White Bottom Action Bar */}
+            <div className="fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E5DFD3] shadow-[0_-4px_20px_rgba(15,29,58,0.06)]">
+              <div className="max-w-5xl mx-auto px-4 md:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3 text-xs font-mono tabular-nums text-[#334155]">
                   <span>
-                    <strong className="text-[#0F1115]">{questions.length}</strong> Qs
+                    <strong className="text-[#0F1D3A]">{questions.length}</strong> Qs
                   </span>
-                  <span className="hidden sm:inline text-[#0F1115]/25">|</span>
-                  <span className="hidden sm:inline">
+                  <span className="hidden sm:inline text-[#E5DFD3]">|</span>
+                  <span className="hidden sm:inline text-[#525B70]">
                     {Math.round(estimatedBytes / 1024)} KB doc
                     {assetCount > 0 ? ` · ${assetCount} chunked imgs` : ''}
                   </span>
                   {missingKeyCount > 0 && (
-                    <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-semibold text-[10px]">
+                    <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 font-semibold text-[10px]">
                       {missingKeyCount} unkeyed
                     </span>
                   )}
@@ -1060,32 +1066,32 @@ export default function AdminCreateTestPage() {
                   <button
                     type="button"
                     onClick={() => setBulkModalOpen(true)}
-                    className="hidden md:inline-flex items-center gap-1.5 px-3 py-2 rounded-full border border-[#0F1115]/15 bg-white/80 hover:bg-white text-[#0F1115] text-xs font-semibold cursor-pointer"
+                    className="hidden md:inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-[#C89D46]/50 bg-[#FBF6EA] hover:bg-[#f4e9cc] text-[#8F6B24] text-xs font-semibold cursor-pointer"
                   >
-                    <KeyRound className="w-3.5 h-3.5 text-[#B59352]" />
+                    <KeyRound className="w-3.5 h-3.5" />
                     Paste Keys
                   </button>
                   <button
                     type="button"
                     disabled={saving}
                     onClick={() => handleSaveTest('draft')}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-[#0F1115]/15 bg-white/80 hover:bg-white text-[#0F1115] text-xs font-semibold disabled:opacity-45 cursor-pointer"
+                    className="inst-outline-btn inline-flex items-center gap-1.5 px-4 py-2 rounded-lg text-xs font-semibold disabled:opacity-45 cursor-pointer"
                   >
                     <Save className="w-3.5 h-3.5" />
-                    Draft
+                    Save Draft
                   </button>
                   <button
                     type="button"
                     disabled={saving}
                     onClick={() => handleSaveTest('published')}
-                    className="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-[#0F1115] hover:bg-[#1a1e26] text-[#FAF9F6] text-xs font-semibold disabled:opacity-45 cursor-pointer"
+                    className="inst-navy-btn inline-flex items-center gap-1.5 px-5 py-2 rounded-lg text-xs font-semibold disabled:opacity-45 cursor-pointer"
                   >
                     {saving ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#C6A86B]" />
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     ) : (
-                      <Rocket className="w-3.5 h-3.5 text-[#C6A86B]" />
+                      <Rocket className="w-3.5 h-3.5 text-[#E6C77A]" />
                     )}
-                    Publish Live
+                    Publish Test
                   </button>
                 </div>
               </div>

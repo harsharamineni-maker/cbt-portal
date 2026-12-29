@@ -1,11 +1,11 @@
 import type { Metadata } from 'next';
-import { Instrument_Serif, Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google';
+import { Newsreader, Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google';
 import './globals.css';
 
-const instrumentSerif = Instrument_Serif({
-  variable: '--font-instrument-serif',
+const newsreader = Newsreader({
+  variable: '--font-newsreader',
   subsets: ['latin'],
-  weight: '400',
+  weight: ['400', '500', '600', '700'],
   style: ['normal', 'italic'],
 });
 
@@ -22,9 +22,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: 'ExamPulse — Precision PDF-to-CBT Exam Platform',
+  title: 'MeritDesk CBT — Institutional AI PDF-to-Exam Platform',
   description:
-    'Convert JEE Main, AP EAPCET, NEET, and custom PDF question papers into authentic NTA-style Computer-Based Tests.',
+    'Turn any JEE Main, NEET, AP EAPCET, or coaching mock PDF into your college’s branded NTA-grade Computer-Based Test portal with auto-cropped diagrams and parent-ready rank sheets.',
 };
 
 export default function RootLayout({
@@ -35,9 +35,9 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${instrumentSerif.variable} ${plusJakartaSans.variable} ${jetbrainsMono.variable}`}
+      className={`${newsreader.variable} ${plusJakartaSans.variable} ${jetbrainsMono.variable}`}
     >
-      <body className="min-h-screen overflow-x-hidden bg-[#F7F5F0] text-[#0F1115] antialiased">
+      <body className="min-h-screen overflow-x-hidden bg-[#FAF8F4] text-[#0F1D3A] antialiased selection:bg-[#C89D46]/25 selection:text-[#0F1D3A]">
         {children}
       </body>
     </html>

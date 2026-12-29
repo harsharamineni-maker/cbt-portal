@@ -16,6 +16,7 @@ import {
 import { Question } from '@/lib/types';
 import { renderPdfPages, autoCropQuestionsFromPdf } from '@/lib/pdfAutoCrop';
 import { parseBulkAnswerKey, applyAnswerKeyToQuestions } from '@/lib/answerKeyParser';
+import { auth } from '@/lib/firebase';
 
 export interface ParsePdfMeta {
   count: number;
@@ -83,6 +84,12 @@ export default function UploadPage({
       setApiKeyMissing(false);
 
       try {
+        const currentUser = auth?.currentUser;
+        if (!currentUser) {
+          throw new Error('Please sign in to your Teacher Portal before uploading a PDF.');
+        }
+        const idToken = await currentUser.getIdToken();
+
         // 1. Render all PDF pages client-side via pdfjs-dist
         const rendered = await renderPdfPages(file, (pg, total) => {
           setProgress(`Rendering page ${pg} of ${total}...`);
@@ -108,8 +115,15 @@ export default function UploadPage({
 
           const res = await fetch('/api/parse-pdf', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ pageImages: slice }),
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({
+              pageImages: slice,
+              pageNumbers: slice.map((s) => s.page),
+              finalizeQuota: b === totalBatches - 1,
+            }),
           });
 
           const data = await res.json();
@@ -151,7 +165,13 @@ export default function UploadPage({
             const fd = new FormData();
             fd.append('answerKeyOnly', 'true');
             fd.append('answerKeyFile', answerKeyFile);
-            const kRes = await fetch('/api/parse-pdf', { method: 'POST', body: fd });
+            const kRes = await fetch('/api/parse-pdf', {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${idToken}`,
+              },
+              body: fd,
+            });
             if (kRes.ok) {
               const kData = await kRes.json();
               if (kData.answerKeyMap && Object.keys(kData.answerKeyMap).length > 0) {
@@ -251,32 +271,32 @@ export default function UploadPage({
   const uploaderContent = (
     <div className="w-full max-w-2xl mx-auto space-y-4">
       {/* Optional Answer Key Accordion */}
-      <div className="rounded-2xl border border-[#0F1115]/10 bg-white overflow-hidden">
+      <div className="inst-card rounded-2xl overflow-hidden">
         <button
           type="button"
           onClick={() => setShowAnswerKeyOptions((prev) => !prev)}
-          className="w-full flex items-center justify-between px-5 py-3.5 text-left text-xs font-semibold text-[#0F1115] hover:bg-[#FAF9F6] transition-colors cursor-pointer"
+          className="w-full flex items-center justify-between px-5 py-3.5 text-left text-xs font-semibold text-[#0F1D3A] hover:bg-[#FAF8F4] transition-colors cursor-pointer"
         >
           <span className="flex items-center gap-2">
-            <KeyRound className="w-4 h-4 text-[#B59352]" />
+            <KeyRound className="w-4 h-4 text-[#B58A38]" />
             Optional: Attach Answer Key (PDF / Image or Bulk Paste)
             {(answerKeyFile || answerKeyText.trim()) && (
-              <span className="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-[#15803D]/10 text-[#15803D]">
+              <span className="font-mono text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-[#15803D] border border-emerald-200">
                 Attached
               </span>
             )}
           </span>
           {showAnswerKeyOptions ? (
-            <ChevronUp className="w-4 h-4 opacity-50" />
+            <ChevronUp className="w-4 h-4 text-[#525B70]" />
           ) : (
-            <ChevronDown className="w-4 h-4 opacity-50" />
+            <ChevronDown className="w-4 h-4 text-[#525B70]" />
           )}
         </button>
 
         {showAnswerKeyOptions && (
-          <div className="px-5 pb-4 pt-2 space-y-3 border-t border-[#0F1115]/8 bg-[#FAF9F6]">
+          <div className="px-5 pb-4 pt-3 space-y-3 border-t border-[#E5DFD3] bg-[#FAF8F4]">
             <div>
-              <label className="block font-mono text-[10px] uppercase tracking-[0.14em] text-[#0F1115]/55 mb-1.5">
+              <label className="block font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[#525B70] mb-1.5">
                 Mixed MCQ &amp; Numerical Key (e.g. 1-A, 2-C, 21-15, 22-2.5, 23--4)
               </label>
               <textarea
@@ -284,7 +304,7 @@ export default function UploadPage({
                 value={answerKeyText}
                 onChange={(e) => setAnswerKeyText(e.target.value)}
                 placeholder="1-A, 2-C, 3-B, ..., 21-15, 22-2.5"
-                className="w-full rounded-xl border border-[#0F1115]/15 bg-white px-3.5 py-2 text-xs font-mono text-[#0F1115] placeholder-[#0F1115]/30 focus:outline-none focus:border-[#B59352]"
+                className="w-full rounded-lg border border-[#E5DFD3] bg-white px-3.5 py-2 text-xs font-mono text-[#0F1D3A] placeholder-[#525B70]/50 focus:outline-none focus:border-[#0F1D3A]"
               />
             </div>
 
@@ -299,13 +319,13 @@ export default function UploadPage({
               <button
                 type="button"
                 onClick={() => answerKeyInputRef.current?.click()}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-full border border-[#0F1115]/15 bg-white text-[#0F1115] hover:border-[#0F1115]/35 cursor-pointer"
+                className="inst-outline-btn inline-flex items-center gap-1.5 text-xs font-semibold px-3.5 py-2 rounded-lg cursor-pointer"
               >
-                <FileText className="w-3.5 h-3.5" />
+                <FileText className="w-3.5 h-3.5 text-[#B58A38]" />
                 {answerKeyFile ? 'Replace Key File' : 'Upload Answer Key PDF / Image'}
               </button>
               {answerKeyFile && (
-                <span className="inline-flex items-center gap-1.5 text-xs font-mono px-2.5 py-1 rounded-full bg-[#0F1115]/5 text-[#0F1115]">
+                <span className="inline-flex items-center gap-1.5 text-xs font-mono px-2.5 py-1 rounded-full bg-white border border-[#E5DFD3] text-[#0F1D3A]">
                   {answerKeyFile.name}
                   <button
                     type="button"
@@ -322,7 +342,7 @@ export default function UploadPage({
         )}
       </div>
 
-      {/* Drop Zone */}
+      {/* Drag-and-Drop PDF Upload Vault */}
       <div
         onDrop={handleDrop}
         onDragOver={(e) => {
@@ -333,12 +353,12 @@ export default function UploadPage({
           if (uploadState === 'dragging') setUploadState('idle');
         }}
         onClick={() => !isUploading && !isSuccess && fileInputRef.current?.click()}
-        className={`relative rounded-3xl border-2 border-dashed p-10 md:p-12 text-center cursor-pointer transition-all duration-200 bg-white
-          ${isDragging ? 'border-[#B59352] bg-[#FAF9F6]' : ''}
-          ${isUploading ? 'border-[#0F1115]/30 cursor-not-allowed' : ''}
-          ${isSuccess ? 'border-[#15803D] bg-[#15803D]/5 cursor-default' : ''}
-          ${isError ? 'border-[#BE123C] bg-[#BE123C]/5' : ''}
-          ${!isDragging && !isUploading && !isSuccess && !isError ? 'border-[#0F1115]/18 hover:border-[#B59352]' : ''}
+        className={`relative rounded-2xl border-2 border-dashed p-10 md:p-12 text-center cursor-pointer transition-all bg-white shadow-xs
+          ${isDragging ? 'border-[#0F1D3A] bg-[#FBF6EA]/60 scale-[1.01]' : ''}
+          ${isUploading ? 'border-[#C89D46] cursor-not-allowed' : ''}
+          ${isSuccess ? 'border-[#15803D] cursor-default' : ''}
+          ${isError ? 'border-[#BE123C]' : ''}
+          ${!isDragging && !isUploading && !isSuccess && !isError ? 'border-[#E5DFD3] hover:border-[#C89D46]' : ''}
         `}
       >
         <input
@@ -350,15 +370,15 @@ export default function UploadPage({
         />
 
         <div
-          className={`mx-auto w-14 h-14 rounded-2xl flex items-center justify-center mb-4 border ${
+          className={`mx-auto w-14 h-14 rounded-xl flex items-center justify-center mb-4 border ${
             isSuccess
-              ? 'bg-[#15803D]/10 border-[#15803D]/25 text-[#15803D]'
+              ? 'bg-emerald-50 border-emerald-200 text-[#15803D]'
               : isError
-              ? 'bg-[#BE123C]/10 border-[#BE123C]/25 text-[#BE123C]'
-              : 'bg-[#F7F5F0] border-[#0F1115]/10 text-[#0F1115]'
+              ? 'bg-rose-50 border-rose-200 text-[#BE123C]'
+              : 'bg-[#FBF6EA] border-[#C89D46]/45 text-[#B58A38]'
           }`}
         >
-          {isUploading && <Loader2 className="w-6 h-6 animate-spin text-[#B59352]" />}
+          {isUploading && <Loader2 className="w-6 h-6 animate-spin text-[#B58A38]" />}
           {isSuccess && <CheckCircle2 className="w-6 h-6" />}
           {isError && <AlertCircle className="w-6 h-6" />}
           {!isUploading && !isSuccess && !isError && <Upload className="w-6 h-6" />}
@@ -366,17 +386,17 @@ export default function UploadPage({
 
         {isUploading && (
           <div className="space-y-2">
-            <p className="font-semibold text-base text-[#0F1115]">
+            <p className="font-semibold text-base text-[#0F1D3A]">
               Digitizing &amp; Auto-Cropping Structures...
             </p>
-            <p className="text-xs text-[#0F1115]/55">{progress}</p>
-            <div className="mt-4 h-1.5 bg-[#0F1115]/10 rounded-full overflow-hidden w-64 mx-auto">
+            <p className="text-xs text-[#525B70]">{progress}</p>
+            <div className="mt-4 h-1.5 bg-[#F3EFE6] rounded-full overflow-hidden w-64 mx-auto">
               <div
-                className="h-full bg-[#B59352] rounded-full transition-all duration-300"
+                className="h-full bg-[#0F1D3A] rounded-full transition-all duration-300"
                 style={{ width: `${Math.max(8, progressPct)}%` }}
               />
             </div>
-            <p className="font-mono text-[10px] tabular-nums text-[#0F1115]/40">
+            <p className="font-mono text-[10px] font-semibold tabular-nums text-[#B58A38]">
               {progressPct}%
             </p>
           </div>
@@ -384,40 +404,40 @@ export default function UploadPage({
 
         {isSuccess && (
           <div className="space-y-2">
-            <p className="font-display text-3xl text-[#15803D]">
+            <p className="font-display text-3xl md:text-4xl font-semibold text-[#15803D]">
               {questionCount} Questions Ready
             </p>
-            <p className="text-xs font-mono text-[#0F1115]/55">{fileName}</p>
+            <p className="text-xs font-mono text-[#525B70]">{fileName}</p>
             {parseMeta && (
               <div className="pt-1 flex flex-wrap justify-center gap-2 text-[11px] font-mono">
                 {(parseMeta.croppedStemCount ?? 0) > 0 && (
-                  <span className="px-2.5 py-0.5 rounded-full bg-[#0F1115] text-[#C6A86B]">
+                  <span className="px-2.5 py-0.5 rounded-full bg-[#FBF6EA] border border-[#C89D46]/40 text-[#8F6B24]">
                     {parseMeta.croppedStemCount} stem diagrams cropped
                   </span>
                 )}
                 {(parseMeta.croppedOptionCount ?? 0) > 0 && (
-                  <span className="px-2.5 py-0.5 rounded-full bg-[#0F1115] text-[#C6A86B]">
+                  <span className="px-2.5 py-0.5 rounded-full bg-[#FBF6EA] border border-[#C89D46]/40 text-[#8F6B24]">
                     {parseMeta.croppedOptionCount} option structures cropped
                   </span>
                 )}
                 {(parseMeta.numericalCount ?? 0) > 0 && (
-                  <span className="px-2.5 py-0.5 rounded-full bg-[#0F1115]/5 text-[#0F1115]">
+                  <span className="px-2.5 py-0.5 rounded-full bg-[#F3EFE6] text-[#0F1D3A]">
                     {parseMeta.numericalCount} numerical
                   </span>
                 )}
                 {(parseMeta.missingKeyCount ?? 0) > 0 ? (
-                  <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800">
+                  <span className="px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800">
                     {parseMeta.missingKeyCount} missing key
                   </span>
                 ) : (
-                  <span className="px-2.5 py-0.5 rounded-full bg-[#15803D]/10 text-[#15803D]">
+                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[#15803D]">
                     all keys mapped
                   </span>
                 )}
               </div>
             )}
-            <p className="text-xs text-[#0F1115]/50 pt-1">
-              {embedded ? 'Opening question review editor...' : 'Launching NTA exam center...'}
+            <p className="text-xs text-[#525B70] pt-1">
+              {embedded ? 'Opening question review editor...' : 'Launching NTA exam hall...'}
             </p>
           </div>
         )}
@@ -432,7 +452,7 @@ export default function UploadPage({
                 e.stopPropagation();
                 setUploadState('idle');
               }}
-              className="mt-2 underline text-xs font-semibold text-[#0F1115] cursor-pointer"
+              className="mt-2 underline text-xs font-semibold text-[#0F1D3A] cursor-pointer"
             >
               Try again
             </button>
@@ -441,14 +461,14 @@ export default function UploadPage({
 
         {!isUploading && !isSuccess && !isError && (
           <div>
-            <p className="font-display text-3xl text-[#0F1115] mb-1">
-              {isDragging ? 'Release to analyze' : 'Drop your question PDF'}
+            <p className="font-display text-3xl font-medium text-[#0F1D3A] mb-1.5">
+              {isDragging ? 'Release to ingest PDF' : 'Drop your question PDF'}
             </p>
-            <p className="text-xs text-[#0F1115]/55 mb-5">
+            <p className="text-xs text-[#525B70] mb-6">
               Auto-crops circuits, graphs &amp; Organic Chemistry structures · Max 20 MB
             </p>
-            <div className="inline-flex items-center gap-2 bg-[#0F1115] hover:bg-[#1a1e26] text-[#FAF9F6] px-6 py-2.5 rounded-full font-semibold text-xs transition-colors">
-              <FileText className="w-3.5 h-3.5 text-[#C6A86B]" />
+            <div className="inst-navy-btn inline-flex items-center gap-2 px-6 py-2.5 rounded-lg text-xs font-semibold">
+              <FileText className="w-3.5 h-3.5 text-[#E6C77A]" />
               Choose Question PDF
             </div>
           </div>
@@ -456,8 +476,8 @@ export default function UploadPage({
       </div>
 
       {apiKeyMissing && (
-        <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex gap-3 items-start text-amber-900">
-          <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+        <div className="bg-[#FBF6EA] border border-[#C89D46]/45 rounded-xl p-4 flex gap-3 items-start text-[#0F1D3A]">
+          <AlertCircle className="w-4 h-4 text-[#B58A38] shrink-0 mt-0.5" />
           <p className="text-xs leading-relaxed">
             Set <code>GEMINI_API_KEY</code> in <code>.env.local</code> (free key from{' '}
             <a
@@ -478,9 +498,9 @@ export default function UploadPage({
           <button
             type="button"
             onClick={onUseMockData}
-            className="w-full flex items-center justify-center gap-2 bg-transparent hover:bg-[#0F1115]/5 border border-[#0F1115]/15 text-[#0F1115] py-3 px-6 rounded-full transition-colors font-semibold text-xs cursor-pointer"
+            className="inst-outline-btn w-full flex items-center justify-center gap-2 py-3 px-6 rounded-lg font-semibold text-xs cursor-pointer"
           >
-            <BookOpen className="w-4 h-4 text-[#B59352]" />
+            <BookOpen className="w-4 h-4 text-[#B58A38]" />
             Skip Upload — Try Sample JEE Main Paper (MCQ + Numerical)
           </button>
         </div>
@@ -491,20 +511,21 @@ export default function UploadPage({
   if (embedded) return uploaderContent;
 
   return (
-    <div className="min-h-screen bg-[#F7F5F0] text-[#0F1115] flex flex-col items-center justify-center px-5 py-16">
-      <div className="text-center mb-10 max-w-xl">
-        <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-[#B59352] mb-2">
-          AI Paper Digitizer
+    <div className="min-h-[calc(100vh-4rem)] bg-[#FAF8F4] inst-paper-grid text-[#0F1D3A] flex flex-col items-center justify-center px-5 py-14">
+      <div className="text-center mb-8 max-w-xl">
+        <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.2em] text-[#B58A38] mb-2">
+          AI PDF-to-CBT Studio
         </p>
-        <h1 className="font-display text-4xl md:text-5xl text-[#0F1115] leading-tight">
-          Convert a PDF into a live <em className="italic">NTA-grade</em> exam.
+        <h1 className="font-display text-3xl md:text-5xl font-semibold text-[#0F1D3A] leading-tight">
+          Convert a PDF into an{' '}
+          <em className="italic font-medium text-[#B58A38]">NTA-grade</em> exam.
         </h1>
-        <p className="text-sm text-[#0F1115]/60 mt-3 leading-relaxed">
-          Renders pages in-browser, detects MCQs, Section B numericals, and automatically crops
+        <p className="text-sm text-[#525B70] mt-3 leading-relaxed">
+          Renders pages in-browser, detects MCQs and Section B numericals, and automatically crops
           chemical structures &amp; diagrams.
         </p>
       </div>
-      {uploaderContent}
+      <div className="w-full">{uploaderContent}</div>
     </div>
   );
 }

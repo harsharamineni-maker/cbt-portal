@@ -1,11 +1,11 @@
 'use client';
 
 import React, { useRef, useState } from 'react';
-import { MarkingScheme, OptionId, Question, Segment } from '../lib/types';
+import { MarkingScheme, OptionId, Question } from '../lib/types';
 import { getQuestionType, getWrongPenalty } from '../lib/scoring';
 import { NumericKeypad } from './NumericKeypad';
+import { MathOptionText, MathQuestionBody } from './MathContent';
 import { cn } from '../lib/utils';
-import { InlineMath, BlockMath } from 'react-katex';
 import { ImageIcon, ZoomIn, X, ArrowDown } from 'lucide-react';
 
 interface QuestionAreaProps {
@@ -14,74 +14,6 @@ interface QuestionAreaProps {
   selectedOptionId?: string;
   onOptionSelect: (optionId: string) => void;
   markingScheme?: MarkingScheme;
-}
-
-function RenderOptionText({ text, isLatex }: { text: string; isLatex?: boolean }) {
-  if (!text) return null;
-
-  if (!isLatex) {
-    return <span style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{text}</span>;
-  }
-
-  return (
-    <span className="align-middle">
-      <InlineMath
-        math={text}
-        renderError={() => <span style={{ whiteSpace: 'pre-wrap' }}>{text}</span>}
-      />
-    </span>
-  );
-}
-
-function RenderSegments({ segments }: { segments: Segment[] }) {
-  return (
-    <span className="leading-relaxed">
-      {segments.map((seg, i) => {
-        if (seg.type === 'math') {
-          return (
-            <span key={i} className="align-middle mx-0.5">
-              <InlineMath
-                math={seg.content}
-                renderError={() => <span style={{ whiteSpace: 'pre-wrap' }}>{seg.content}</span>}
-              />
-            </span>
-          );
-        }
-        return (
-          <span key={i} style={{ whiteSpace: 'pre-wrap' }}>
-            {seg.content}
-          </span>
-        );
-      })}
-    </span>
-  );
-}
-
-function RenderQuestionBody({ question }: { question: Question }) {
-  if (question.segments && question.segments.length > 0) {
-    return <RenderSegments segments={question.segments} />;
-  }
-
-  if (question.isLatex && question.questionText) {
-    return (
-      <span className="align-middle leading-loose">
-        <BlockMath
-          math={question.questionText}
-          renderError={() => (
-            <span style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
-              {question.questionText}
-            </span>
-          )}
-        />
-      </span>
-    );
-  }
-
-  return (
-    <span style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', lineHeight: '1.75' }}>
-      {question.questionText}
-    </span>
-  );
 }
 
 export function QuestionArea({
@@ -104,7 +36,7 @@ export function QuestionArea({
   };
 
   return (
-    <div className="flex-1 flex flex-col h-full bg-white overflow-hidden">
+    <div className="flex-1 flex flex-col min-h-0 min-w-0 h-full bg-white overflow-hidden">
       {/* Fixed Question Sub-Header Bar (Authentic NTA style) */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 md:px-6 py-2 border-b border-slate-300 bg-white shrink-0">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -170,12 +102,12 @@ export function QuestionArea({
       {/* Scrollable Clinical Question Body */}
       <div
         ref={scrollRef}
-        className="flex-1 overflow-y-auto px-4 md:px-6 py-4 md:py-5 bg-white text-slate-900"
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-4 md:px-6 py-4 md:py-5 bg-white text-slate-900"
         style={{ fontSize: `${fontScale}rem` }}
       >
         {/* Question Text */}
-        <div className="mb-5 pb-4 border-b border-slate-200 overflow-x-auto leading-relaxed">
-          <RenderQuestionBody question={question} />
+        <div className="mb-5 py-2 pb-4 border-b border-slate-200 leading-[2.1] break-words overflow-x-auto thin-scrollbar">
+          <MathQuestionBody question={question} />
         </div>
 
         {/* Cropped Diagram Image (preferred) */}
@@ -237,7 +169,8 @@ export function QuestionArea({
                 <label
                   key={option.id}
                   className={cn(
-                    'flex items-start gap-3 px-3 py-2.5 rounded border cursor-pointer transition-colors select-none',
+                    'flex gap-2.5 px-3 py-2.5 rounded border cursor-pointer transition-colors select-none',
+                    optImageUrl ? 'items-start' : 'items-center',
                     isSelected
                       ? 'bg-[#eff6ff] border-[#93c5fd]'
                       : 'bg-white border-transparent hover:bg-slate-50 hover:border-slate-200'
@@ -249,9 +182,17 @@ export function QuestionArea({
                     value={option.id}
                     checked={isSelected}
                     onChange={() => onOptionSelect(option.id)}
-                    className="mt-1 w-4 h-4 accent-[#2563eb] shrink-0 cursor-pointer"
+                    className={cn(
+                      'w-4 h-4 accent-[#2563eb] shrink-0 cursor-pointer',
+                      optImageUrl && 'mt-1'
+                    )}
                   />
-                  <span className="font-bold text-slate-800 shrink-0 min-w-[1.25rem]">
+                  <span
+                    className={cn(
+                      'font-bold text-slate-800 shrink-0 min-w-[1.25rem] leading-normal',
+                      optImageUrl && 'mt-0.5'
+                    )}
+                  >
                     ({option.id})
                   </span>
                   <div className="flex flex-col gap-2 flex-1 min-w-0">
@@ -278,8 +219,12 @@ export function QuestionArea({
                       </div>
                     )}
                     {option.text && (
-                      <div className="text-slate-900 leading-relaxed overflow-x-auto">
-                        <RenderOptionText text={option.text} isLatex={option.isLatex} />
+                      <div className="text-slate-900 leading-normal break-words min-w-0 my-0 py-0">
+                        <MathOptionText
+                          text={option.text}
+                          isLatex={option.isLatex}
+                          compact={!option.text.includes('\n')}
+                        />
                       </div>
                     )}
                   </div>

@@ -42,11 +42,16 @@ export function NtaStatusBadge({
 }: {
   status: QuestionStatus;
   count: number | string;
-  size?: 'sm' | 'md';
+  size?: 'sm' | 'md' | 'fluid';
 }) {
-  const dim = size === 'sm' ? 'w-7 h-7 text-[11px]' : 'w-9 h-9 text-xs';
+  const dim =
+    size === 'fluid'
+      ? 'w-full h-full text-xs'
+      : size === 'sm'
+      ? 'w-7 h-7 text-[11px]'
+      : 'w-9 h-9 text-xs';
   return (
-    <div className="relative inline-flex shrink-0">
+    <div className={cn('relative inline-flex shrink-0', size === 'fluid' && 'w-full h-full')}>
       <div
         className={cn(
           dim,
@@ -100,10 +105,10 @@ export function QuestionPalette({
   };
 
   const panelContent = (
-    <div className="w-[300px] h-full bg-[#f8fafc] border-l border-slate-300 flex flex-col overflow-hidden select-none">
+    <div className="w-[272px] xl:w-[296px] max-w-[90vw] shrink-0 h-full bg-[#f8fafc] border-l border-slate-200 flex flex-col overflow-hidden select-none">
       {/* Mobile Header */}
       {onMobileClose && (
-        <div className="lg:hidden flex items-center justify-between px-4 py-2.5 bg-[#1e293b] text-white shrink-0">
+        <div className="lg:hidden flex items-center justify-between px-3 py-2.5 bg-[#1e293b] text-white shrink-0">
           <span className="font-bold text-xs uppercase tracking-wider">Question Palette</span>
           <button
             type="button"
@@ -117,11 +122,11 @@ export function QuestionPalette({
       )}
 
       {/* Compact Candidate Mini-Card */}
-      <div className="px-3.5 py-2.5 bg-white border-b border-slate-300 flex items-center gap-3 shrink-0">
-        <div className="w-10 h-10 rounded bg-slate-200 border border-slate-300 flex items-center justify-center shrink-0 text-slate-600">
-          <User className="w-5 h-5" />
+      <div className="px-3 py-2.5 bg-white border-b border-slate-200 flex items-center gap-2.5 shrink-0">
+        <div className="w-9 h-9 rounded bg-slate-200 border border-slate-300 flex items-center justify-center shrink-0 text-slate-600">
+          <User className="w-4 h-4" />
         </div>
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <p className="text-xs font-bold text-slate-900 truncate">{studentName}</p>
           <p className="text-[11px] font-mono text-slate-600 truncate">
             {rollNumber || 'Demo Candidate'}
@@ -130,35 +135,43 @@ export function QuestionPalette({
       </div>
 
       {/* Exact NTA 5-State Legend */}
-      <div className="px-3.5 py-3 bg-white border-b border-slate-300 shrink-0 space-y-2.5">
-        <div className="grid grid-cols-2 gap-x-2 gap-y-2.5">
-          <div className="flex items-center gap-2">
+      <div className="px-3 py-2.5 bg-white border-b border-slate-200 shrink-0 space-y-2">
+        <div className="grid grid-cols-2 gap-x-2 gap-y-2">
+          <div className="flex items-center gap-1.5 min-w-0">
             <NtaStatusBadge status="not_visited" count={stats.not_visited} size="sm" />
-            <span className="text-[11px] text-slate-700 leading-tight">Not Visited</span>
+            <span className="text-[11px] text-slate-700 leading-tight min-w-0 break-words">
+              Not Visited
+            </span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
             <NtaStatusBadge status="unanswered" count={stats.unanswered} size="sm" />
-            <span className="text-[11px] text-slate-700 leading-tight">Not Answered</span>
+            <span className="text-[11px] text-slate-700 leading-tight min-w-0 break-words">
+              Not Answered
+            </span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
             <NtaStatusBadge status="answered" count={stats.answered} size="sm" />
-            <span className="text-[11px] text-slate-700 leading-tight">Answered</span>
+            <span className="text-[11px] text-slate-700 leading-tight min-w-0 break-words">
+              Answered
+            </span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
             <NtaStatusBadge status="review" count={stats.review} size="sm" />
-            <span className="text-[11px] text-slate-700 leading-tight">Marked for Review</span>
+            <span className="text-[11px] text-slate-700 leading-tight min-w-0 break-words">
+              Marked for Review
+            </span>
           </div>
         </div>
 
-        <div className="flex items-center gap-2.5 pt-1 border-t border-slate-100">
+        <div className="flex items-center gap-2 pt-1.5 border-t border-slate-100 min-w-0">
           <NtaStatusBadge
             status="answered_and_review"
             count={stats.answered_and_review}
             size="sm"
           />
-          <span className="text-[10.5px] text-slate-700 leading-snug">
+          <span className="text-[10.5px] text-slate-700 leading-tight min-w-0 break-words">
             Answered &amp; Marked for Review{' '}
-            <em className="text-slate-500 block text-[10px]">
+            <em className="text-slate-500 block text-[9.5px]">
               (will be considered for evaluation)
             </em>
           </span>
@@ -166,14 +179,14 @@ export function QuestionPalette({
       </div>
 
       {/* Active Section Banner */}
-      <div className="bg-[#0284c7] text-white px-3.5 py-1.5 text-xs font-bold shrink-0">
+      <div className="bg-[#0284c7] text-white px-3 py-1.5 text-xs font-bold shrink-0 truncate">
         {subjectName ? `${subjectName}` : 'Questions'} ({questions.length})
       </div>
 
       {/* 5-Column Question Number Grid */}
-      <div className="flex-1 overflow-y-auto p-3.5 bg-[#e0f2fe]/35">
-        <p className="text-[11px] font-bold text-slate-700 mb-2.5">Choose a Question</p>
-        <div className="grid grid-cols-5 gap-2.5 place-items-center">
+      <div className="flex-1 min-h-0 overflow-y-auto p-3 bg-[#e0f2fe]/35 thin-scrollbar">
+        <p className="text-[11px] font-bold text-slate-700 mb-2">Choose a Question</p>
+        <div className="grid grid-cols-5 gap-1.5 w-full">
           {questions.map((q, idx) => {
             const status = questionStatus[q.id] ?? 'not_visited';
             const isActive = currentQuestionIndex === idx;
@@ -185,11 +198,11 @@ export function QuestionPalette({
                 onClick={() => handleSelect(idx)}
                 title={`Q${q.questionNumber} (${q.questionType === 'NUMERICAL' ? 'Numerical' : 'MCQ'}) — ${status.replace(/_/g, ' ')}`}
                 className={cn(
-                  'relative rounded-sm transition-transform cursor-pointer focus:outline-none',
-                  isActive && 'ring-2 ring-offset-2 ring-slate-900 scale-105'
+                  'relative w-full aspect-square max-w-[42px] mx-auto text-xs rounded-sm transition-transform cursor-pointer focus:outline-none',
+                  isActive && 'ring-2 ring-offset-1 ring-slate-900 scale-105'
                 )}
               >
-                <NtaStatusBadge status={status} count={q.questionNumber} size="md" />
+                <NtaStatusBadge status={status} count={q.questionNumber} size="fluid" />
               </button>
             );
           })}

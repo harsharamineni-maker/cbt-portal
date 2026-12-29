@@ -344,17 +344,17 @@ export function DiagramCropModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-[#0F1115]/65 backdrop-blur-sm flex items-center justify-center p-3 md:p-6"
+      className="fixed inset-0 z-50 bg-[#0F1D3A]/60 backdrop-blur-xs flex items-center justify-center p-3 md:p-6"
       onClick={onClose}
     >
       <div
-        className="liquid-glass rounded-3xl w-full max-w-6xl h-[90vh] flex flex-col overflow-hidden bg-[#FAF9F6]"
+        className="inst-card rounded-2xl w-full max-w-6xl h-[90vh] flex flex-col overflow-hidden bg-white shadow-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3.5 bg-[#0F1115] text-white shrink-0">
+        <div className="flex items-center justify-between px-5 py-3.5 bg-[#0F1D3A] border-b-2 border-[#C89D46] text-white shrink-0">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-[#C6A86B]/20 border border-[#C6A86B]/40 text-[#C6A86B] flex items-center justify-center">
+            <div className="w-8 h-8 rounded-lg bg-white/10 border border-[#C89D46]/50 text-[#E6C77A] flex items-center justify-center">
               <Crop className="w-4 h-4" />
             </div>
             <div>
@@ -363,7 +363,7 @@ export function DiagramCropModal({
                   ? `Crop Option (${targetOption}) Structure — ${question.subject} Q${question.questionNumber}`
                   : `Crop Stem Diagram — ${question.subject} Q${question.questionNumber}`}
               </h2>
-              <p className="text-[11px] text-white/55 font-mono">
+              <p className="text-[11px] text-white/70 font-mono">
                 Drag inside to move · Drag corner to resize · Compressed &le;{' '}
                 {Math.round(maxBytes / 1024)} KB
               </p>
@@ -371,7 +371,7 @@ export function DiagramCropModal({
           </div>
           <button
             onClick={onClose}
-            className="p-2 rounded-full text-white/60 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+            className="p-2 rounded-lg text-white/70 hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
             aria-label="Close diagram cropper"
           >
             <X className="w-5 h-5" />
@@ -381,12 +381,12 @@ export function DiagramCropModal({
         {/* Body */}
         <div className="flex-1 flex flex-col lg:flex-row overflow-hidden">
           {/* Left Panel */}
-          <div className="w-full lg:w-80 shrink-0 border-b lg:border-b-0 lg:border-r border-[#0F1115]/10 bg-[#FAF9F6] p-4 flex flex-col gap-4 overflow-y-auto">
+          <div className="w-full lg:w-80 shrink-0 border-b lg:border-b-0 lg:border-r border-[#E5DFD3] bg-[#FAF8F4] p-4 flex flex-col gap-4 overflow-y-auto">
             <div>
-              <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#0F1115]/50 mb-1.5">
+              <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[#525B70] mb-1.5">
                 {targetOption ? `Target: Option (${targetOption})` : 'Question Reference'}
               </p>
-              <div className="bg-white border border-[#0F1115]/10 rounded-xl p-3 text-xs text-[#0F1115] leading-relaxed max-h-36 overflow-y-auto">
+              <div className="bg-white border border-[#E5DFD3] rounded-xl p-3 text-xs text-slate-900 leading-relaxed max-h-36 overflow-y-auto">
                 {question.segments && question.segments.length > 0 ? (
                   question.segments.map((seg, i) =>
                     seg.type === 'math' ? (
@@ -406,11 +406,11 @@ export function DiagramCropModal({
             </div>
 
             {!targetOption && question.imageDescription && (
-              <div className="bg-white border border-[#0F1115]/10 rounded-xl p-3">
-                <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#B59352] mb-1">
+              <div className="bg-[#FBF6EA] border border-[#C89D46]/40 rounded-xl p-3">
+                <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[#B58A38] mb-1">
                   AI Diagram Hint
                 </p>
-                <p className="text-xs text-[#0F1115]/75 leading-relaxed">
+                <p className="text-xs text-[#334155] leading-relaxed">
                   {question.imageDescription}
                 </p>
               </div>
@@ -418,15 +418,15 @@ export function DiagramCropModal({
 
             <div className="flex-1 flex flex-col">
               <div className="flex items-center justify-between mb-1.5">
-                <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#0F1115]/50">
+                <p className="font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[#525B70]">
                   Cropped Preview
                 </p>
                 {previewUrl && (
                   <span
                     className={`font-mono text-[10px] font-bold px-2 py-0.5 rounded-full ${
                       previewBytes <= maxBytes
-                        ? 'bg-[#15803D]/10 text-[#15803D]'
-                        : 'bg-amber-100 text-amber-800'
+                        ? 'bg-emerald-50 text-[#15803D] border border-emerald-200'
+                        : 'bg-amber-50 text-amber-800 border border-amber-200'
                     }`}
                   >
                     {(previewBytes / 1024).toFixed(1)} KB
@@ -434,19 +434,19 @@ export function DiagramCropModal({
                 )}
               </div>
 
-              <div className="border-2 border-dashed border-[#0F1115]/18 rounded-xl bg-white p-3 min-h-[150px] flex items-center justify-center">
+              <div className="border-2 border-dashed border-[#E5DFD3] rounded-xl bg-white p-3 min-h-[150px] flex items-center justify-center">
                 {previewUrl ? (
                   // eslint-disable-next-line @next/next/no-img-element
                   <img
                     src={previewUrl}
                     alt="Cropped preview"
-                    className="max-w-full max-h-56 object-contain rounded"
+                    className="max-w-full max-h-56 object-contain rounded bg-white"
                   />
                 ) : (
-                  <div className="text-center text-[#0F1115]/40">
+                  <div className="text-center text-slate-400">
                     <ImageIcon className="w-8 h-8 mx-auto mb-1.5 opacity-50" />
-                    <p className="text-xs">No image selected.</p>
-                    <p className="text-[11px] mt-0.5">Drag on the PDF page to crop.</p>
+                    <p className="text-xs text-slate-500">No image selected.</p>
+                    <p className="text-[11px] mt-0.5 text-slate-400">Drag on the PDF page to crop.</p>
                   </div>
                 )}
               </div>
@@ -455,7 +455,7 @@ export function DiagramCropModal({
                 <button
                   type="button"
                   onClick={handleRemoveImage}
-                  className="mt-2 inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-[#BE123C] hover:bg-[#BE123C]/5 border border-[#BE123C]/25 rounded-full py-1.5 px-3 transition-colors cursor-pointer"
+                  className="mt-2 inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-[#BE123C] hover:bg-rose-50 border border-rose-200 rounded-lg py-1.5 px-3 transition-colors cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
                   Remove Image
@@ -463,39 +463,39 @@ export function DiagramCropModal({
               )}
             </div>
 
-            <div className="pt-2 border-t border-[#0F1115]/10 flex gap-2">
+            <div className="pt-2 border-t border-[#E5DFD3] flex gap-2">
               <button
                 type="button"
                 onClick={onClose}
-                className="flex-1 py-2.5 border border-[#0F1115]/15 bg-white text-[#0F1115] font-semibold text-xs rounded-full hover:bg-[#F7F5F0] cursor-pointer"
+                className="inst-outline-btn flex-1 py-2.5 font-semibold text-xs rounded-lg cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="button"
                 onClick={handleSave}
-                className="flex-1 py-2.5 bg-[#0F1115] hover:bg-[#1a1e26] text-[#FAF9F6] font-semibold text-xs rounded-full flex items-center justify-center gap-1.5 cursor-pointer"
+                className="inst-navy-btn flex-1 py-2.5 font-semibold text-xs rounded-lg flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                <Check className="w-3.5 h-3.5 text-[#C6A86B]" />
+                <Check className="w-3.5 h-3.5 text-[#E6C77A]" />
                 Save Image
               </button>
             </div>
           </div>
 
           {/* Right Panel: PDF Viewer */}
-          <div className="flex-1 flex flex-col bg-[#e5e2db] overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-white border-b border-[#0F1115]/10 shrink-0">
+          <div className="flex-1 flex flex-col bg-[#ECE7DC] overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-white border-b border-[#E5DFD3] text-[#0F1D3A] shrink-0">
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   disabled={currentPage <= 1 || renderingPage}
                   onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                  className="p-1.5 rounded-lg border border-[#0F1115]/15 hover:bg-[#F7F5F0] disabled:opacity-40 cursor-pointer"
+                  className="p-1.5 rounded-lg border border-[#E5DFD3] hover:bg-[#FAF8F4] disabled:opacity-40 cursor-pointer"
                   title="Previous page"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
-                <span className="text-xs font-mono text-[#0F1115]">
+                <span className="text-xs font-mono text-[#0F1D3A]">
                   Page{' '}
                   <input
                     type="number"
@@ -506,7 +506,7 @@ export function DiagramCropModal({
                       const val = parseInt(e.target.value, 10);
                       if (!isNaN(val) && val >= 1 && val <= numPages) setCurrentPage(val);
                     }}
-                    className="w-12 text-center border border-[#0F1115]/20 rounded px-1 py-0.5 mx-1"
+                    className="w-12 text-center bg-[#FAF8F4] border border-[#E5DFD3] text-[#0F1D3A] font-semibold rounded px-1 py-0.5 mx-1 focus:outline-none focus:border-[#0F1D3A]"
                   />{' '}
                   / {numPages || '—'}
                 </span>
@@ -514,7 +514,7 @@ export function DiagramCropModal({
                   type="button"
                   disabled={currentPage >= numPages || renderingPage}
                   onClick={() => setCurrentPage((p) => Math.min(numPages, p + 1))}
-                  className="p-1.5 rounded-lg border border-[#0F1115]/15 hover:bg-[#F7F5F0] disabled:opacity-40 cursor-pointer"
+                  className="p-1.5 rounded-lg border border-[#E5DFD3] hover:bg-[#FAF8F4] disabled:opacity-40 cursor-pointer"
                   title="Next page"
                 >
                   <ChevronRight className="w-4 h-4" />
@@ -525,17 +525,17 @@ export function DiagramCropModal({
                 <button
                   type="button"
                   onClick={() => setScale((s) => Math.max(0.75, +(s - 0.25).toFixed(2)))}
-                  className="p-1.5 rounded-lg border border-[#0F1115]/15 hover:bg-[#F7F5F0] cursor-pointer"
+                  className="p-1.5 rounded-lg border border-[#E5DFD3] hover:bg-[#FAF8F4] cursor-pointer"
                 >
                   <ZoomOut className="w-4 h-4" />
                 </button>
-                <span className="text-xs font-mono w-12 text-center tabular-nums">
+                <span className="text-xs font-mono w-12 text-center tabular-nums text-[#0F1D3A] font-semibold">
                   {Math.round(scale * 100)}%
                 </span>
                 <button
                   type="button"
                   onClick={() => setScale((s) => Math.min(2.5, +(s + 0.25).toFixed(2)))}
-                  className="p-1.5 rounded-lg border border-[#0F1115]/15 hover:bg-[#F7F5F0] cursor-pointer"
+                  className="p-1.5 rounded-lg border border-[#E5DFD3] hover:bg-[#FAF8F4] cursor-pointer"
                 >
                   <ZoomIn className="w-4 h-4" />
                 </button>
@@ -544,18 +544,18 @@ export function DiagramCropModal({
 
             <div className="flex-1 overflow-auto p-4 flex items-start justify-center relative">
               {!pdfFile ? (
-                <div className="bg-white rounded-2xl p-8 text-center text-[#0F1115]/60 shadow">
-                  <AlertCircle className="w-8 h-8 mx-auto mb-2 text-[#B59352]" />
-                  <p className="font-semibold text-[#0F1115]">Original PDF not in memory</p>
+                <div className="inst-card rounded-2xl p-8 text-center text-[#525B70]">
+                  <AlertCircle className="w-8 h-8 mx-auto mb-2 text-[#B58A38]" />
+                  <p className="font-semibold text-[#0F1D3A]">Original PDF not in memory</p>
                   <p className="text-xs mt-1">Re-upload the PDF in this session to adjust crops.</p>
                 </div>
               ) : loadingDoc ? (
-                <div className="flex flex-col items-center justify-center py-20 text-[#0F1115]/70">
-                  <Loader2 className="w-8 h-8 animate-spin mb-2 text-[#B59352]" />
+                <div className="flex flex-col items-center justify-center py-20 text-[#525B70]">
+                  <Loader2 className="w-8 h-8 animate-spin mb-2 text-[#B58A38]" />
                   <p className="text-xs font-mono">Loading PDF pages...</p>
                 </div>
               ) : error ? (
-                <div className="bg-red-50 border border-red-200 rounded-xl p-6 text-center text-[#BE123C] max-w-md">
+                <div className="bg-rose-50 border border-rose-200 rounded-xl p-6 text-center text-[#BE123C] max-w-md">
                   <AlertCircle className="w-7 h-7 mx-auto mb-2" />
                   <p className="text-sm font-semibold">{error}</p>
                 </div>
@@ -567,16 +567,16 @@ export function DiagramCropModal({
                     onMouseMove={handleMouseMove}
                     onMouseUp={handleMouseUp}
                     onMouseLeave={handleMouseUp}
-                    className="block max-w-full cursor-crosshair"
+                    className="block max-w-full cursor-crosshair bg-white"
                   />
                   {renderingPage && (
-                    <div className="absolute inset-0 bg-white/70 flex items-center justify-center">
-                      <Loader2 className="w-6 h-6 animate-spin text-[#B59352]" />
+                    <div className="absolute inset-0 bg-white/75 flex items-center justify-center">
+                      <Loader2 className="w-6 h-6 animate-spin text-[#B58A38]" />
                     </div>
                   )}
                   {cropRect && cropRect.w > 4 && cropRect.h > 4 && (
                     <div
-                      className="pointer-events-none absolute border-2 border-[#B59352] bg-[#C6A86B]/18"
+                      className="pointer-events-none absolute border-2 border-[#0F1D3A] bg-[#C89D46]/18"
                       style={{
                         left: `${(cropRect.x / canvasWidth) * 100}%`,
                         top: `${(cropRect.y / canvasHeight) * 100}%`,
@@ -584,11 +584,10 @@ export function DiagramCropModal({
                         height: `${(cropRect.h / canvasHeight) * 100}%`,
                       }}
                     >
-                      <span className="absolute -top-6 left-0 bg-[#0F1115] text-[#C6A86B] font-mono text-[10px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap">
+                      <span className="absolute -top-6 left-0 bg-[#0F1D3A] text-[#E6C77A] font-mono text-[10px] font-bold px-1.5 py-0.5 rounded whitespace-nowrap">
                         {Math.round(cropRect.w)} × {Math.round(cropRect.h)} px
                       </span>
-                      {/* Visual bottom-right resize grip */}
-                      <span className="absolute -bottom-1.5 -right-1.5 w-3.5 h-3.5 bg-[#0F1115] border-2 border-[#C6A86B] rounded-xs" />
+                      <span className="absolute -bottom-1.5 -right-1.5 w-3.5 h-3.5 bg-[#0F1D3A] border-2 border-[#C89D46] rounded-xs" />
                     </div>
                   )}
                 </div>
