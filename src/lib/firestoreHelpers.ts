@@ -10,10 +10,10 @@ import {
   deleteDoc,
   query,
   where,
-  orderBy,
   limit,
 } from 'firebase/firestore';
 import { getFirebaseDb } from './firebase';
+import { stripUndefined } from './firestoreUtils';
 import {
   AISummary,
   InstituteProfile,
@@ -21,6 +21,8 @@ import {
   TestDocument,
   TestStatus,
 } from './types';
+
+export { stripUndefined };
 
 // Unambiguous uppercase chars (excludes 0, O, 1, I, L)
 const JOIN_CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
@@ -37,14 +39,12 @@ export async function generateUniqueJoinCode(): Promise<string> {
   const db = getFirebaseDb();
   for (let attempt = 0; attempt < 8; attempt++) {
     const candidate = generateJoinCode();
-    const q = query(
-      collection(db, 'tests'),
-      where('joinCode', '==', candidate),
-      where('status', '==', 'published'),
-      limit(1)
-    );
-    const snap = await getDocs(q);
-    if (snap.empty) return candidate;
+    try {
+      const lookupSnap = await getDoc(doc(db, 'joinCodes', candidate));
+      if (!lookupSnap.exists()) return candidate;
+    } catch {
+      return candidate;
+    }
   }
   return generateJoinCode();
 }
@@ -67,11 +67,11 @@ export async function saveInstitute(
     name: profile.name.trim(),
     tagline: profile.tagline.trim(),
     logoDataUrl: profile.logoDataUrl || null,
-    primaryColor: profile.primaryColor || '#4f46e5',
+    primaryColor: profile.primaryColor || '#0F1D3A',
     contactWhatsApp: profile.contactWhatsApp.trim(),
     createdAt: profile.createdAt || Date.now(),
   };
-  await setDoc(doc(db, 'institutes', teacherUid), payload, { merge: true });
+  await setDoc(doc(db, 'institutes', teacherUid), stripUndefined(payload), { merge: true });
   return payload;
 }
 
@@ -79,9 +79,15 @@ import {
   createTestWithAssets,
   updateTestWithAssets,
   getTestWithAssets,
+  loadTestLobby,
+  loadTestQuestions,
+  extendTestWindow,
+  updateTestSchedule,
 } from './firestoreTests';
 
-// ── Tests (delegates to chunked asset storage for 1 MiB Spark Plan safety) ──
+export { loadTestLobby, loadTestQuestions, extendTestWindow, updateTestSchedule };
+
+// ── Tests (delegates to split paper + chunked asset storage) ─────────────────
 
 export async function createTest(testData: Omit<TestDocument, 'id'>): Promise<string> {
   return createTestWithAssets(testData);
@@ -96,44 +102,79 @@ export async function updateTest(
 
 export async function updateTestStatus(testId: string, status: TestStatus): Promise<void> {
   const db = getFirebaseDb();
-  await updateDoc(doc(db, 'tests', testId), {
+  const testSnap = await getDoc(doc(db, 'tests', testId));
+  await updateDoc(doc(db, 'tests', testId), stripUndefined({
     status,
     updatedAt: Date.now(),
-  });
+  }));
+
+  // Keep lightweight joinCodes/{CODE} lookup doc in sync
+  if (testSnap.exists()) {
+    const code = String((testSnap.data() as { joinCode?: string }).joinCode || '').toUpperCase();
+    if (code.length === 6) {
+      await setDoc(
+        doc(db, 'joinCodes', code),
+        stripUndefined({ testId, status, updatedAt: Date.now() }),
+        { merge: true }
+      ).catch(() => {});
+    }
+  }
 }
 
 export async function deleteTest(testId: string): Promise<void> {
   const db = getFirebaseDb();
+  const snap = await getDoc(doc(db, 'tests', testId)).catch(() => null);
   await deleteDoc(doc(db, 'tests', testId));
+  if (snap && snap.exists()) {
+    const code = String((snap.data() as { joinCode?: string }).joinCode || '').toUpperCase();
+    if (code.length === 6) {
+      await deleteDoc(doc(db, 'joinCodes', code)).catch(() => {});
+    }
+  }
 }
 
+/**
+ * Fetches teacher tests WITHOUT composite index requirement (single `where`,
+ * client-side sort by `createdAt DESC`).
+ */
 export async function getTeacherTests(teacherUid: string): Promise<TestDocument[]> {
   const db = getFirebaseDb();
-  const q = query(
-    collection(db, 'tests'),
-    where('teacherUid', '==', teacherUid),
-    orderBy('createdAt', 'desc')
-  );
-  try {
-    const snap = await getDocs(q);
-    return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<TestDocument, 'id'>) }));
-  } catch {
-    const fallbackQ = query(collection(db, 'tests'), where('teacherUid', '==', teacherUid));
-    const snap = await getDocs(fallbackQ);
-    return snap.docs
-      .map((d) => ({ id: d.id, ...(d.data() as Omit<TestDocument, 'id'>) }))
-      .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
-  }
+  const q = query(collection(db, 'tests'), where('teacherUid', '==', teacherUid));
+  const snap = await getDocs(q);
+  return snap.docs
+    .map((d) => ({ id: d.id, ...(d.data() as Omit<TestDocument, 'id'>) }))
+    .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
 
 export async function getTestById(testId: string): Promise<TestDocument | null> {
   return getTestWithAssets(testId);
 }
 
+/**
+ * Resolves a 6-character join code via fast single-document `joinCodes/{CODE}`
+ * lookup (zero composite index required), falling back to a `tests` query for
+ * legacy tests published before `joinCodes` existed.
+ */
 export async function getTestByJoinCode(rawCode: string): Promise<TestDocument | null> {
   const db = getFirebaseDb();
   const code = rawCode.trim().toUpperCase();
   if (code.length !== 6) return null;
+
+  // Fast path: single getDoc on joinCodes/{CODE}
+  try {
+    const lookupSnap = await getDoc(doc(db, 'joinCodes', code));
+    if (lookupSnap.exists()) {
+      const lookup = lookupSnap.data() as { testId?: string; status?: string };
+      if (lookup.testId && lookup.status === 'published') {
+        const test = await loadTestLobby(lookup.testId);
+        if (test && test.status === 'published') return test;
+      }
+    }
+  } catch {
+    // Fall through to legacy query
+  }
+
+  // Legacy fallback: requires status == 'published' to satisfy Firestore Rules
   const q = query(
     collection(db, 'tests'),
     where('joinCode', '==', code),
@@ -163,7 +204,10 @@ export async function createSubmission(
   submission: Omit<SubmissionDocument, 'id'>
 ): Promise<string> {
   const db = getFirebaseDb();
-  const docRef = await addDoc(collection(db, 'tests', testId, 'submissions'), submission);
+  const docRef = await addDoc(
+    collection(db, 'tests', testId, 'submissions'),
+    stripUndefined(submission)
+  );
   return docRef.id;
 }
 
@@ -189,5 +233,8 @@ export async function saveSubmissionAiSummary(
   aiSummary: AISummary
 ): Promise<void> {
   const db = getFirebaseDb();
-  await updateDoc(doc(db, 'tests', testId, 'submissions', submissionId), { aiSummary });
+  await updateDoc(
+    doc(db, 'tests', testId, 'submissions', submissionId),
+    stripUndefined({ aiSummary })
+  );
 }

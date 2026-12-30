@@ -3,7 +3,8 @@
 import React, { useEffect, useState, useCallback, use } from 'react';
 import Link from 'next/link';
 import {
-  getTestById,
+  loadTestLobby,
+  loadTestQuestions,
   createSubmission,
   getSubmissionById,
   saveSubmissionAiSummary,
@@ -13,6 +14,14 @@ import {
   saveLocalAttempt,
   findLatestAttemptForTest,
 } from '@/lib/attemptStorage';
+import {
+  fetchServerClockOffset,
+  formatCountdown,
+  formatScheduleWindow,
+  formatTimeShort,
+  getSyncedNow,
+  timestampToMillis,
+} from '@/lib/serverTime';
 import { computeTestScore } from '@/lib/scoring';
 import { isFirebaseConfigured } from '@/lib/firebase';
 import { ExamShell, ExamSnapshot } from '@/components/ExamShell';
@@ -32,9 +41,22 @@ import {
   ArrowRight,
   RotateCcw,
   ShieldCheck,
+  Clock,
+  Lock,
+  WifiOff,
+  CalendarClock,
 } from 'lucide-react';
 
-type StudentStage = 'loading' | 'error' | 'closed' | 'lobby' | 'exam' | 'results';
+type StudentStage =
+  | 'loading'
+  | 'error'
+  | 'closed'
+  | 'lobby'
+  | 'exam'
+  | 'retry_submit'
+  | 'results';
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export default function StudentTestPage({
   params,
@@ -46,6 +68,12 @@ export default function StudentTestPage({
   const [stage, setStage] = useState<StudentStage>('loading');
   const [test, setTest] = useState<TestDocument | null>(null);
   const [error, setError] = useState('');
+  const [lobbyError, setLobbyError] = useState('');
+  const [loadingPaper, setLoadingPaper] = useState(false);
+
+  // Server-synced clock state (never trust device clock)
+  const [clockOffset, setClockOffset] = useState(0);
+  const [syncedNow, setSyncedNow] = useState(0);
 
   // Candidate lobby fields
   const [studentName, setStudentName] = useState('');
@@ -58,7 +86,13 @@ export default function StudentTestPage({
   const [initialSnapshot, setInitialSnapshot] = useState<Partial<ExamSnapshot> | undefined>(
     undefined
   );
+  const [lateJoinNotice, setLateJoinNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [pendingRetryPayload, setPendingRetryPayload] = useState<{
+    snapshot: ExamSnapshot;
+    payload: Omit<SubmissionDocument, 'id'>;
+  } | null>(null);
+  const [retryError, setRetryError] = useState('');
 
   // Results state
   const [finalAnswers, setFinalAnswers] = useState<Record<string, string>>({});
@@ -68,11 +102,11 @@ export default function StudentTestPage({
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState('');
 
-  // Fetch single test document once (1 Firestore read!)
+  // Fetch server clock offset + lightweight lobby metadata in parallel (NO paper/content read yet!)
   useEffect(() => {
     let cancelled = false;
 
-    async function loadTest() {
+    async function loadLobbyAndTime() {
       if (!isFirebaseConfigured) {
         setError('Firebase is not configured yet. Please configure .env.local.');
         setStage('error');
@@ -80,27 +114,32 @@ export default function StudentTestPage({
       }
 
       try {
-        const fetched = await getTestById(testId);
+        const [offset, lobby] = await Promise.all([
+          fetchServerClockOffset(),
+          loadTestLobby(testId),
+        ]);
         if (cancelled) return;
-        if (!fetched) {
+        setClockOffset(offset);
+        setSyncedNow(getSyncedNow(offset));
+
+        if (!lobby) {
           setError('Test not found. Please check the link or Join Code.');
           setStage('error');
           return;
         }
-        setTest(fetched);
+        setTest(lobby);
 
-        if (fetched.status !== 'published') {
-          setStage('closed');
-          return;
-        }
-
-        // Check if browser has an existing attempt for this test
         const saved = findLatestAttemptForTest(testId);
         if (saved) {
           setStudentName(saved.studentName);
           setRollNumber(saved.rollNumber);
           setBatchName(saved.batchName || '');
           setResumeCandidate(saved);
+        }
+
+        if (lobby.status !== 'published') {
+          setStage('closed');
+          return;
         }
 
         setStage('lobby');
@@ -112,11 +151,20 @@ export default function StudentTestPage({
       }
     }
 
-    loadTest();
+    void loadLobbyAndTime();
     return () => {
       cancelled = true;
     };
   }, [testId]);
+
+  // Local 1-second tick ONLY in lobby for scheduled exams (0 Firestore reads)
+  useEffect(() => {
+    if (stage !== 'lobby' || test?.scheduleMode !== 'scheduled') return;
+    const id = setInterval(() => {
+      setSyncedNow(getSyncedNow(clockOffset));
+    }, 1000);
+    return () => clearInterval(id);
+  }, [stage, test?.scheduleMode, clockOffset]);
 
   const handleRollNumberChange = (val: string) => {
     setRollNumber(val);
@@ -138,15 +186,15 @@ export default function StudentTestPage({
       setAiLoading(true);
       setAiError('');
       try {
+        if (!activeTest.id || !savedSubmissionId) {
+          throw new Error('Submission record not yet saved. AI diagnosis requires a submitted test.');
+        }
+
         const computed = computeTestScore(
           activeTest.questions,
           answers,
           activeTest.markingScheme
         );
-
-        if (!activeTest.id || !savedSubmissionId) {
-          throw new Error('Submission record not yet saved. AI diagnosis requires a submitted test.');
-        }
 
         const res = await fetch('/api/analyze-result', {
           method: 'POST',
@@ -191,7 +239,6 @@ export default function StudentTestPage({
         const summary: AISummary = data.aiSummary;
         setAiSummary(summary);
 
-        // Cache inside Firestore submission doc so refreshes never re-call Gemini
         if (savedSubmissionId && activeTest.id) {
           await saveSubmissionAiSummary(activeTest.id, savedSubmissionId, summary).catch(() => {});
         }
@@ -204,51 +251,120 @@ export default function StudentTestPage({
     [aiSummary, aiLoading]
   );
 
+  const handleViewSubmittedScorecard = async (existing: LocalAttemptState) => {
+    if (!test || !existing.submittedSubmissionId) return;
+    setLoadingPaper(true);
+    setLobbyError('');
+    try {
+      const [questions, sub] = await Promise.all([
+        test.questions.length > 0 ? Promise.resolve(test.questions) : loadTestQuestions(testId),
+        getSubmissionById(testId, existing.submittedSubmissionId).catch(() => null),
+      ]);
+      const fullTest = { ...test, questions };
+      setTest(fullTest);
+      if (sub) {
+        setFinalAnswers(sub.answers);
+        setFinalTimeTaken(sub.timeTakenSeconds);
+        setSubmissionId(sub.id || existing.submittedSubmissionId);
+        setAiSummary(sub.aiSummary || null);
+      } else {
+        setFinalAnswers(existing.userAnswers);
+        setFinalTimeTaken(Math.max(0, test.durationMinutes * 60 - existing.timeRemaining));
+        setSubmissionId(existing.submittedSubmissionId);
+      }
+      setStage('results');
+    } catch (err: unknown) {
+      setLobbyError(err instanceof Error ? err.message : 'Could not load scorecard.');
+    } finally {
+      setLoadingPaper(false);
+    }
+  };
+
   const handleStartExam = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!test || !studentName.trim() || !rollNumber.trim()) return;
+    setLobbyError('');
 
     const existing = loadLocalAttempt(testId, rollNumber);
 
-    // If student already submitted on this device, load their cached submission scorecard
+    // If student already submitted on this device, open their scorecard
     if (existing?.submittedSubmissionId) {
-      try {
-        const sub = await getSubmissionById(testId, existing.submittedSubmissionId);
-        if (sub) {
-          setFinalAnswers(sub.answers);
-          setFinalTimeTaken(sub.timeTakenSeconds);
-          setSubmissionId(sub.id || existing.submittedSubmissionId);
-          setAiSummary(sub.aiSummary || null);
-          setStage('results');
-          return;
-        }
-      } catch {
-        // Fallback to showing local summary
-      }
-      setFinalAnswers(existing.userAnswers);
-      setFinalTimeTaken(Math.max(0, test.durationMinutes * 60 - existing.timeRemaining));
-      setSubmissionId(existing.submittedSubmissionId);
-      setStage('results');
+      await handleViewSubmittedScorecard(existing);
       return;
     }
 
-    if (existing) {
-      setStartedAt(existing.startedAt || Date.now());
-      setInitialSnapshot({
-        currentSubject: existing.currentSubject,
-        currentQuestionIndex: existing.currentQuestionIndex,
-        userAnswers: existing.userAnswers,
-        questionStatus: existing.questionStatus,
-        timeRemaining: existing.timeRemaining,
-        tabSwitchCount: existing.tabSwitchCount,
-      });
-    } else {
-      const now = Date.now();
-      setStartedAt(now);
-      setInitialSnapshot(undefined);
+    const isScheduled = test.scheduleMode === 'scheduled';
+    const startMs = timestampToMillis(test.scheduledStart);
+    const endMs = timestampToMillis(test.scheduledEnd);
+    const currentNow = getSyncedNow(clockOffset);
+
+    // Double-check scheduled window boundaries before fetching paper/content
+    if (isScheduled && startMs && currentNow < startMs + 1000) {
+      setLobbyError('This exam has not unlocked yet. Please wait for the countdown to reach zero.');
+      return;
+    }
+    if (isScheduled && endMs && currentNow >= endMs) {
+      setLobbyError('This exam window has closed.');
+      return;
     }
 
-    setStage('exam');
+    // Now fetch server-locked question paper & chunked assets
+    setLoadingPaper(true);
+    try {
+      const questions =
+        test.questions && test.questions.length > 0
+          ? test.questions
+          : await loadTestQuestions(testId);
+
+      if (questions.length === 0) {
+        setLobbyError('Question paper is not ready yet. Please contact your institute.');
+        return;
+      }
+
+      const fullTest: TestDocument = { ...test, questions };
+      setTest(fullTest);
+
+      if (isScheduled && startMs && endMs && currentNow > startMs + 60_000) {
+        setLateJoinNotice(
+          `Joined in progress — timer synced to official ${formatTimeShort(endMs)} end time.`
+        );
+      } else {
+        setLateJoinNotice(null);
+      }
+
+      if (existing) {
+        setStartedAt(existing.startedAt || currentNow);
+        const computedRemaining =
+          isScheduled && endMs
+            ? Math.max(
+                0,
+                Math.min(test.durationMinutes * 60, Math.floor((endMs - currentNow) / 1000))
+              )
+            : existing.timeRemaining;
+
+        setInitialSnapshot({
+          currentSubject: existing.currentSubject,
+          currentQuestionIndex: existing.currentQuestionIndex,
+          userAnswers: existing.userAnswers,
+          questionStatus: existing.questionStatus,
+          timeRemaining: computedRemaining,
+          tabSwitchCount: existing.tabSwitchCount,
+        });
+      } else {
+        setStartedAt(currentNow);
+        setInitialSnapshot(undefined);
+      }
+
+      setStage('exam');
+    } catch (err: unknown) {
+      setLobbyError(
+        err instanceof Error
+          ? `Could not unlock question paper: ${err.message}`
+          : 'Could not unlock question paper. Please try again in a second.'
+      );
+    } finally {
+      setLoadingPaper(false);
+    }
   };
 
   const handlePersist = useCallback(
@@ -272,45 +388,72 @@ export default function StudentTestPage({
     [test, testId, studentName, rollNumber, batchName, startedAt]
   );
 
-  const handleSubmitExam = useCallback(
-    async (snapshot: ExamSnapshot) => {
-      if (!test) return;
-      setSubmitting(true);
+  const handleCheckExtension = useCallback(async () => {
+    const freshLobby = await loadTestLobby(testId);
+    if (!freshLobby) {
+      return { extended: false };
+    }
+    setTest((prev) =>
+      prev
+        ? {
+            ...prev,
+            scheduleMode: freshLobby.scheduleMode,
+            scheduledStart: freshLobby.scheduledStart,
+            scheduledEnd: freshLobby.scheduledEnd,
+            durationMinutes: freshLobby.durationMinutes,
+          }
+        : freshLobby
+    );
 
-      const durationSeconds = test.durationMinutes * 60;
-      const timeTakenSeconds = Math.max(0, durationSeconds - snapshot.timeRemaining);
-      const computed = computeTestScore(
-        test.questions,
-        snapshot.userAnswers,
-        test.markingScheme
-      );
+    if (freshLobby.scheduleMode !== 'scheduled') {
+      return { extended: true, switchedToFlexible: true };
+    }
+    const newEndMs = timestampToMillis(freshLobby.scheduledEnd);
+    if (newEndMs && newEndMs > getSyncedNow(clockOffset) + 5000) {
+      return { extended: true, newEndMs };
+    }
+    return { extended: false, newEndMs };
+  }, [testId, clockOffset]);
+
+  const submitWithRetries = useCallback(
+    async (
+      snapshot: ExamSnapshot,
+      payload: Omit<SubmissionDocument, 'id'>,
+      useStampedeJitter: boolean
+    ) => {
+      setSubmitting(true);
+      setRetryError('');
+
+      if (useStampedeJitter) {
+        // Random 500ms–4000ms jitter prevents 150+ simultaneous auto-submit write spikes
+        const jitterMs = 500 + Math.floor(Math.random() * 3500);
+        await sleep(jitterMs);
+      }
 
       let createdSubId: string | null = null;
-      const payload: Omit<SubmissionDocument, 'id'> = {
-        studentName: studentName.trim(),
-        rollNumber: rollNumber.trim(),
-        batchName: batchName.trim() || 'General',
-        startedAt,
-        submittedAt: Date.now(),
-        timeTakenSeconds,
-        tabSwitchCount: snapshot.tabSwitchCount,
-        answers: snapshot.userAnswers,
-        score: computed.score,
-        maxScore: computed.maxScore,
-        correctCount: computed.correctCount,
-        wrongCount: computed.wrongCount,
-        skippedCount: computed.skippedCount,
-        pendingKeyCount: computed.pendingKeyCount,
-        accuracy: computed.accuracy,
-        subjectBreakdown: computed.subjectBreakdown,
-        topicStats: computed.topicStats,
-        aiSummary: null,
-      };
+      let lastErr: Error | null = null;
 
-      try {
-        createdSubId = await createSubmission(testId, payload);
-      } catch (err) {
-        console.error('Firestore submission failed:', err);
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          createdSubId = await createSubmission(testId, payload);
+          lastErr = null;
+          break;
+        } catch (err: unknown) {
+          lastErr = err instanceof Error ? err : new Error(String(err));
+          if (attempt < 3) {
+            await sleep(1000 * Math.pow(2, attempt - 1));
+          }
+        }
+      }
+
+      if (!createdSubId) {
+        setSubmitting(false);
+        setPendingRetryPayload({ snapshot, payload });
+        setRetryError(
+          lastErr?.message || 'Unable to reach server. Check your internet connection.'
+        );
+        setStage('retry_submit');
+        return;
       }
 
       // Mark submitted in localStorage so refresh opens scorecard instead of re-taking
@@ -326,20 +469,77 @@ export default function StudentTestPage({
         questionStatus: snapshot.questionStatus,
         timeRemaining: snapshot.timeRemaining,
         tabSwitchCount: snapshot.tabSwitchCount,
-        submittedSubmissionId: createdSubId || 'local-submitted',
+        submittedSubmissionId: createdSubId,
         lastSavedAt: Date.now(),
       });
 
+      setPendingRetryPayload(null);
       setFinalAnswers(snapshot.userAnswers);
-      setFinalTimeTaken(timeTakenSeconds);
+      setFinalTimeTaken(payload.timeTakenSeconds);
       setSubmissionId(createdSubId);
       setSubmitting(false);
       setStage('results');
 
-      // Auto-trigger AI diagnosis once per submission and cache in Firestore
-      handleGenerateAI(test, snapshot.userAnswers, timeTakenSeconds, createdSubId);
+      if (test) {
+        void handleGenerateAI(test, snapshot.userAnswers, payload.timeTakenSeconds, createdSubId);
+      }
     },
-    [test, testId, studentName, rollNumber, batchName, startedAt, handleGenerateAI]
+    [testId, studentName, rollNumber, batchName, startedAt, test, handleGenerateAI]
+  );
+
+  const handleSubmitExam = useCallback(
+    async (snapshot: ExamSnapshot, meta?: { isAutoSubmit?: boolean }) => {
+      if (!test) return;
+
+      // Always persist latest attempt locally first so nothing can ever be lost
+      saveLocalAttempt({
+        testId,
+        studentName: studentName.trim(),
+        rollNumber: rollNumber.trim(),
+        batchName: batchName.trim(),
+        startedAt,
+        currentSubject: snapshot.currentSubject,
+        currentQuestionIndex: snapshot.currentQuestionIndex,
+        userAnswers: snapshot.userAnswers,
+        questionStatus: snapshot.questionStatus,
+        timeRemaining: snapshot.timeRemaining,
+        tabSwitchCount: snapshot.tabSwitchCount,
+        lastSavedAt: Date.now(),
+      });
+
+      const durationSeconds = test.durationMinutes * 60;
+      const timeTakenSeconds = Math.max(0, durationSeconds - snapshot.timeRemaining);
+      const computed = computeTestScore(
+        test.questions,
+        snapshot.userAnswers,
+        test.markingScheme
+      );
+
+      const payload: Omit<SubmissionDocument, 'id'> = {
+        studentName: studentName.trim(),
+        rollNumber: rollNumber.trim(),
+        batchName: batchName.trim() || 'General',
+        startedAt,
+        submittedAt: getSyncedNow(clockOffset),
+        timeTakenSeconds,
+        tabSwitchCount: snapshot.tabSwitchCount,
+        answers: snapshot.userAnswers,
+        score: computed.score,
+        maxScore: computed.maxScore,
+        correctCount: computed.correctCount,
+        wrongCount: computed.wrongCount,
+        skippedCount: computed.skippedCount,
+        pendingKeyCount: computed.pendingKeyCount,
+        accuracy: computed.accuracy,
+        subjectBreakdown: computed.subjectBreakdown,
+        topicStats: computed.topicStats,
+        aiSummary: null,
+      };
+
+      const useJitter = Boolean(meta?.isAutoSubmit && test.scheduleMode === 'scheduled');
+      await submitWithRetries(snapshot, payload, useJitter);
+    },
+    [test, testId, studentName, rollNumber, batchName, startedAt, clockOffset, submitWithRetries]
   );
 
   // ── Loading ──
@@ -400,9 +600,110 @@ export default function StudentTestPage({
     );
   }
 
+  // ── Offline / Retry Submission Screen (Preserves full attempt in localStorage) ──
+  if (stage === 'retry_submit' && pendingRetryPayload) {
+    return (
+      <div className="min-h-screen bg-[#FAF8F4] inst-paper-grid flex items-center justify-center p-6">
+        <div className="inst-card rounded-2xl overflow-hidden max-w-md w-full">
+          <div className="bg-[#0F1D3A] text-white px-6 py-5 border-b-2 border-[#C89D46] flex items-center gap-3">
+            <WifiOff className="w-6 h-6 text-[#E6C77A] shrink-0" />
+            <div>
+              <h1 className="font-display text-2xl font-medium leading-tight">
+                Connection Lost — Retry Submission
+              </h1>
+              <p className="text-xs text-white/75 mt-0.5">
+                All your answers are safely stored on this device.
+              </p>
+            </div>
+          </div>
+          <div className="p-6 bg-white space-y-4">
+            <p className="text-xs text-[#525B70] leading-relaxed">
+              We could not reach the exam server after 3 attempts. Do <strong>not</strong> clear
+              browser data — reconnect to the internet and tap Retry Submission below.
+            </p>
+            {retryError && (
+              <p className="text-xs text-[#BE123C] bg-rose-50 border border-rose-200 rounded-lg px-3 py-2 font-mono">
+                {retryError}
+              </p>
+            )}
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() =>
+                void submitWithRetries(
+                  pendingRetryPayload.snapshot,
+                  pendingRetryPayload.payload,
+                  false
+                )
+              }
+              className="inst-navy-btn w-full py-3 rounded-lg text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+            >
+              {submitting ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Retrying...
+                </>
+              ) : (
+                'Retry Submission'
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // ── Pre-Test Official Exam Admit Card Lobby ──
   if (stage === 'lobby') {
-    const subjects = Array.from(new Set(test.questions.map((q) => q.subject)));
+    const isScheduled = test.scheduleMode === 'scheduled';
+    const startMs = timestampToMillis(test.scheduledStart);
+    const endMs = timestampToMillis(test.scheduledEnd);
+    const qCountDisplay = test.questionCount ?? test.questions?.length ?? 0;
+    const subjects =
+      test.subjects && test.subjects.length > 0
+        ? test.subjects
+        : Array.from(new Set((test.questions || []).map((q) => q.subject)));
+
+    const isBeforeStart = Boolean(isScheduled && startMs && syncedNow < startMs + 1000);
+    const isAfterEnd = Boolean(isScheduled && endMs && syncedNow >= endMs);
+    const unlockSecondsLeft = isBeforeStart && startMs ? Math.ceil((startMs + 1000 - syncedNow) / 1000) : 0;
+    const windowSecondsLeft =
+      isScheduled && !isBeforeStart && !isAfterEnd && endMs
+        ? Math.max(0, Math.floor((endMs - syncedNow) / 1000))
+        : 0;
+
+    // If exam window ended and student hasn't submitted locally, show clean closed card
+    if (isAfterEnd && !resumeCandidate?.submittedSubmissionId) {
+      return (
+        <div className="min-h-screen bg-[#FAF8F4] inst-paper-grid flex items-center justify-center p-6">
+          <div className="inst-card rounded-2xl overflow-hidden max-w-md w-full">
+            <div className="bg-[#0F1D3A] text-white px-6 py-5 border-b-2 border-[#C89D46] text-center space-y-1">
+              <CalendarClock className="w-8 h-8 text-[#E6C77A] mx-auto mb-1" />
+              <p className="font-mono text-[10px] uppercase tracking-[0.18em] text-[#E6C77A]">
+                {test.instituteName}
+              </p>
+              <h1 className="font-display text-3xl font-medium">Exam Window Closed</h1>
+            </div>
+            <div className="p-6 bg-white text-center space-y-4">
+              <p className="text-sm font-semibold text-[#0F1D3A]">{test.title}</p>
+              <p className="font-mono text-xs bg-[#FAF8F4] border border-[#E5DFD3] rounded-lg px-3 py-2 text-[#525B70]">
+                {formatScheduleWindow(startMs, endMs)}
+              </p>
+              <p className="text-xs text-[#525B70] leading-relaxed">
+                This scheduled exam window has ended. Contact your institute if you need a
+                re-opening for absent students.
+              </p>
+              <Link
+                href="/"
+                className="inst-outline-btn inline-block px-5 py-2.5 font-semibold text-xs rounded-lg"
+              >
+                Back to Home
+              </Link>
+            </div>
+          </div>
+        </div>
+      );
+    }
 
     return (
       <div className="min-h-screen bg-[#FAF8F4] inst-paper-grid text-[#0F1D3A] flex items-center justify-center p-4 md:p-8">
@@ -435,11 +736,40 @@ export default function StudentTestPage({
             </div>
 
             <div className="p-6 md:p-8 space-y-5 bg-white">
+              {/* Scheduled Window Live Status Banner */}
+              {isScheduled && startMs && endMs && (
+                <div
+                  className={`rounded-xl px-4 py-3 border flex flex-wrap items-center justify-between gap-2 ${
+                    isBeforeStart
+                      ? 'bg-[#FBF6EA] border-[#C89D46]/55 text-[#0F1D3A]'
+                      : 'bg-emerald-50 border-emerald-200 text-[#15803D]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 text-xs font-semibold">
+                    {isBeforeStart ? (
+                      <Lock className="w-4 h-4 text-[#B58A38] shrink-0" />
+                    ) : (
+                      <Clock className="w-4 h-4 text-[#15803D] shrink-0" />
+                    )}
+                    <span>
+                      {isBeforeStart
+                        ? 'Questions Server-Locked Until Start'
+                        : `Ends at ${formatTimeShort(endMs)}`}
+                    </span>
+                  </div>
+                  <span className="font-mono text-sm font-bold tabular-nums">
+                    {isBeforeStart
+                      ? `Unlocks In ${formatCountdown(unlockSecondsLeft)}`
+                      : `${formatCountdown(windowSecondsLeft)} remaining`}
+                  </span>
+                </div>
+              )}
+
               {/* Tabular Exam Metadata Strip */}
               <div className="grid grid-cols-3 divide-x divide-[#E5DFD3] rounded-xl bg-[#FAF8F4] border border-[#E5DFD3] text-center">
                 <div className="py-3.5 px-2">
                   <p className="font-mono text-xl font-bold tabular-nums text-[#0F1D3A]">
-                    {test.questions.length}
+                    {qCountDisplay}
                   </p>
                   <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#525B70] mt-0.5">
                     Questions
@@ -471,7 +801,7 @@ export default function StudentTestPage({
                       key={sub}
                       className="px-2.5 py-0.5 bg-[#F3EFE6] border border-[#E5DFD3] text-[#0F1D3A] font-semibold rounded-full"
                     >
-                      {sub} ({test.questions.filter((q) => q.subject === sub).length})
+                      {sub}
                     </span>
                   ))}
                 </div>
@@ -494,9 +824,15 @@ export default function StudentTestPage({
                   <span className="leading-relaxed">
                     Saved attempt found for <strong>{resumeCandidate.studentName}</strong> (
                     <code className="font-mono">{resumeCandidate.rollNumber}</code>) —{' '}
-                    {Object.keys(resumeCandidate.userAnswers || {}).length} answered,{' '}
-                    {Math.ceil(resumeCandidate.timeRemaining / 60)} min remaining.
+                    {Object.keys(resumeCandidate.userAnswers || {}).length} answered.
                   </span>
+                </div>
+              )}
+
+              {lobbyError && (
+                <div className="bg-rose-50 border border-rose-200 rounded-lg p-3 text-xs text-[#BE123C] font-medium flex items-start gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{lobbyError}</span>
                 </div>
               )}
 
@@ -555,14 +891,35 @@ export default function StudentTestPage({
 
                 <button
                   type="submit"
-                  className="inst-navy-btn w-full py-3.5 rounded-lg text-sm font-semibold flex items-center justify-center gap-2 cursor-pointer"
+                  disabled={loadingPaper || (isBeforeStart && !resumeCandidate?.submittedSubmissionId)}
+                  className="inst-navy-btn w-full py-3.5 rounded-lg text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 >
-                  {resumeCandidate?.submittedSubmissionId
-                    ? 'View My Submitted Scorecard'
-                    : resumeCandidate
-                    ? 'Resume Saved Test'
-                    : 'Enter Exam Hall'}
-                  <ArrowRight className="w-4 h-4 text-[#E6C77A]" />
+                  {loadingPaper ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin text-[#E6C77A]" />
+                      Unlocking Question Paper...
+                    </>
+                  ) : resumeCandidate?.submittedSubmissionId ? (
+                    <>
+                      View My Submitted Scorecard
+                      <ArrowRight className="w-4 h-4 text-[#E6C77A]" />
+                    </>
+                  ) : isBeforeStart ? (
+                    <>
+                      <Lock className="w-4 h-4 text-[#E6C77A]" />
+                      Exam Unlocks In {formatCountdown(unlockSecondsLeft)}
+                    </>
+                  ) : resumeCandidate ? (
+                    <>
+                      Resume Saved Test
+                      <ArrowRight className="w-4 h-4 text-[#E6C77A]" />
+                    </>
+                  ) : (
+                    <>
+                      Enter Exam Hall
+                      <ArrowRight className="w-4 h-4 text-[#E6C77A]" />
+                    </>
+                  )}
                 </button>
               </form>
             </div>
@@ -583,10 +940,15 @@ export default function StudentTestPage({
         markingScheme={test.markingScheme}
         instituteName={test.instituteName}
         instituteLogo={test.instituteLogo}
-        primaryColor={test.primaryColor || '#4f46e5'}
+        primaryColor={test.primaryColor || '#0F1D3A'}
         studentName={studentName}
         rollNumber={rollNumber}
         initialSnapshot={initialSnapshot}
+        scheduleMode={test.scheduleMode || 'flexible'}
+        scheduledEndMs={timestampToMillis(test.scheduledEnd)}
+        clockOffset={clockOffset}
+        lateJoinNotice={lateJoinNotice}
+        onCheckExtension={test.scheduleMode === 'scheduled' ? handleCheckExtension : undefined}
         enableSoftProctoring
         submitting={submitting}
         onPersist={handlePersist}
@@ -605,13 +967,13 @@ export default function StudentTestPage({
       markingScheme={test.markingScheme}
       instituteName={test.instituteName}
       instituteLogo={test.instituteLogo}
-      primaryColor={test.primaryColor || '#4f46e5'}
+      primaryColor={test.primaryColor || '#0F1D3A'}
       studentName={studentName}
       rollNumber={rollNumber}
       aiSummary={aiSummary}
       aiLoading={aiLoading}
       aiError={aiError}
-      onGenerateAI={() => handleGenerateAI(test, finalAnswers, finalTimeTaken, submissionId)}
+      onGenerateAI={() => void handleGenerateAI(test, finalAnswers, finalTimeTaken, submissionId)}
       onRestart={() => {
         window.location.href = '/';
       }}

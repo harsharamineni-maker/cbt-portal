@@ -7,35 +7,42 @@ import {
   setDoc,
   updateDoc,
   deleteDoc,
+  Timestamp,
 } from 'firebase/firestore';
 import { getFirebaseDb } from './firebase';
-import { OptionId, Question, TestDocument } from './types';
+import { stripUndefined } from './firestoreUtils';
+import { OptionId, Question, ScheduleMode, TestDocument } from './types';
+import { timestampToMillis } from './serverTime';
 
 /**
  * Firestore Spark Plan 1 MiB safety budget:
- * Pack base64 diagram/structure data URLs into chunk documents under
- * `tests/{testId}/assets/chunk_0`, `chunk_1`, ... each capped at ~650 KB.
- * `tests/{testId}` holds lightweight `asset:...` references instead of raw base64.
+ * - Lobby metadata (`tests/{testId}`) stores everything EXCEPT `questions`.
+ * - Actual question paper sits in `tests/{testId}/paper/content`.
+ * - Base64 diagram/structure data URLs are packed into `tests/{testId}/assets/chunk_*`
+ *   each capped at ~650 KB.
+ * - Parent `tests/{testId}` is ALWAYS written FIRST before subcollection docs so
+ *   Firestore Security Rules `get()` calls on the parent never hit a race condition.
  */
 const ASSET_PREFIX = 'asset:';
 const MAX_CHUNK_BYTES = 650 * 1024;
+const SAFE_PAPER_BYTES = 900 * 1024;
 const OPTION_IDS: OptionId[] = ['A', 'B', 'C', 'D'];
 
 interface ExtractedAssets {
   leanQuestions: Question[];
-  assets: Record<string, string>; // key: "asset:q1_stem" -> "data:image/webp;base64,..."
+  assets: Record<string, string>;
 }
 
 export function extractAssetsFromQuestions(questions: Question[]): ExtractedAssets {
   const assets: Record<string, string> = {};
 
-  const leanQuestions: Question[] = questions.map((q) => {
+  const leanQuestions: Question[] = (questions || []).map((q) => {
     const cleanQ: Question = { ...q };
 
     // Strip transient optionDiagramBoxes before saving to Firestore
     delete cleanQ.optionDiagramBoxes;
 
-    // Extract stem diagram data URL if it's inline base64
+    // Extract stem diagram data URL if inline base64
     if (cleanQ.imageUrl && cleanQ.imageUrl.startsWith('data:')) {
       const refKey = `${ASSET_PREFIX}${cleanQ.id}_stem`;
       assets[refKey] = cleanQ.imageUrl;
@@ -133,18 +140,17 @@ async function writeAssetChunks(
   const db = getFirebaseDb();
   const chunks = packAssetChunks(assets);
 
-  // Write new chunks in parallel
-  await Promise.all(
-    chunks.map((items, idx) =>
-      setDoc(doc(db, 'tests', testId, 'assets', `chunk_${idx}`), {
+  for (let idx = 0; idx < chunks.length; idx++) {
+    await setDoc(
+      doc(db, 'tests', testId, 'assets', `chunk_${idx}`),
+      stripUndefined({
         index: idx,
-        items,
+        items: chunks[idx],
         updatedAt: Date.now(),
       })
-    )
-  );
+    );
+  }
 
-  // Clean up any stale chunks from previous larger versions
   try {
     const existing = await getDocs(collection(db, 'tests', testId, 'assets'));
     const validIds = new Set(chunks.map((_, idx) => `chunk_${idx}`));
@@ -161,33 +167,88 @@ async function writeAssetChunks(
   return chunks.length;
 }
 
+function deriveSubjects(questions: Question[]): string[] {
+  return Array.from(new Set((questions || []).map((q) => q.subject).filter(Boolean)));
+}
+
+function assertPaperSizeSafe(leanQuestions: Question[]): void {
+  const byteSize = new TextEncoder().encode(JSON.stringify(leanQuestions)).length;
+  if (byteSize > SAFE_PAPER_BYTES) {
+    const offenders = leanQuestions
+      .map((q, i) => ({
+        label: `${q.subject} Q${q.questionNumber || i + 1}`,
+        bytes: new TextEncoder().encode(JSON.stringify(q)).length,
+      }))
+      .sort((a, b) => b.bytes - a.bytes)
+      .slice(0, 3)
+      .map((o) => `${o.label} (${Math.round(o.bytes / 1024)} KB)`)
+      .join(', ');
+    throw new Error(
+      `Question paper size (${Math.round(byteSize / 1024)} KB) exceeds the safe 900 KB Firestore limit. Largest items: ${offenders}. Please shorten text or remove/re-crop large images.`
+    );
+  }
+}
+
 /**
- * Creates a test document with automatic base64 image chunking so tests with
- * 25–40+ organic chemistry structures stay safely under Firestore's 1 MiB limit.
+ * Creates a split-storage test sequentially so Security Rules `get()` on the
+ * parent `tests/{testId}` document NEVER race with subcollection writes.
  */
 export async function createTestWithAssets(testData: Omit<TestDocument, 'id'>): Promise<string> {
   const db = getFirebaseDb();
   const { leanQuestions, assets } = extractAssetsFromQuestions(testData.questions);
+  assertPaperSizeSafe(leanQuestions);
 
   const chunkCount = packAssetChunks(assets).length;
-  const payload: Omit<TestDocument, 'id'> & { assetChunkCount?: number } = {
-    ...testData,
-    questions: leanQuestions,
-    assetChunkCount: chunkCount,
-  };
+  const subjects = deriveSubjects(testData.questions);
+  const questionCount = testData.questions.length;
 
-  // Remove any undefined top-level fields before Firestore write
+  const { questions: _omitted, ...lobbyMeta } = testData;
+  void _omitted;
+
+  const payload = stripUndefined({
+    ...lobbyMeta,
+    questionCount,
+    subjects,
+    scheduleMode: testData.scheduleMode || 'flexible',
+    scheduledStart: testData.scheduledStart ?? null,
+    scheduledEnd: testData.scheduledEnd ?? null,
+    assetChunkCount: chunkCount,
+  });
+
+  // 1. Write parent document FIRST and await resolution
   const docRef = await addDoc(collection(db, 'tests'), payload);
 
+  // 2. Write subcollection question paper AFTER parent exists
+  const paperPayload = stripUndefined({
+    questions: leanQuestions,
+    updatedAt: Date.now(),
+  });
+  await setDoc(doc(db, 'tests', docRef.id, 'paper', 'content'), paperPayload);
+
+  // 3. Write chunked diagram/structure assets (sequential after parent exists)
   if (chunkCount > 0) {
     await writeAssetChunks(docRef.id, assets);
+  }
+
+  // 4. Write lightweight joinCodes/{CODE} lookup doc (zero composite index needed on /join)
+  if (testData.joinCode && testData.joinCode.length === 6) {
+    await setDoc(
+      doc(db, 'joinCodes', testData.joinCode.toUpperCase()),
+      stripUndefined({
+        testId: docRef.id,
+        status: testData.status,
+        updatedAt: Date.now(),
+      })
+    ).catch((err) => {
+      console.warn('Could not write joinCodes lookup doc:', err);
+    });
   }
 
   return docRef.id;
 }
 
 /**
- * Updates a test document and re-chunks its assets subcollection cleanly.
+ * Updates a test document sequentially (parent first, then subcollections).
  */
 export async function updateTestWithAssets(
   testId: string,
@@ -197,38 +258,102 @@ export async function updateTestWithAssets(
 
   if (patch.questions) {
     const { leanQuestions, assets } = extractAssetsFromQuestions(patch.questions);
-    const chunkCount = await writeAssetChunks(testId, assets);
-    await updateDoc(doc(db, 'tests', testId), {
-      ...patch,
-      questions: leanQuestions,
-      assetChunkCount: chunkCount,
-      updatedAt: Date.now(),
-    });
+    assertPaperSizeSafe(leanQuestions);
+    const chunkCount = packAssetChunks(assets).length;
+
+    const { questions: _omitted, ...restPatch } = patch;
+    void _omitted;
+
+    // 1. Parent metadata FIRST
+    await updateDoc(
+      doc(db, 'tests', testId),
+      stripUndefined({
+        ...restPatch,
+        questionCount: patch.questions.length,
+        subjects: deriveSubjects(patch.questions),
+        assetChunkCount: chunkCount,
+        updatedAt: Date.now(),
+      })
+    );
+
+    // 2. Subcollection paper doc
+    await setDoc(
+      doc(db, 'tests', testId, 'paper', 'content'),
+      stripUndefined({
+        questions: leanQuestions,
+        updatedAt: Date.now(),
+      })
+    );
+
+    // 3. Chunked assets
+    await writeAssetChunks(testId, assets);
     return;
   }
 
-  await updateDoc(doc(db, 'tests', testId), {
-    ...patch,
-    updatedAt: Date.now(),
-  });
+  await updateDoc(
+    doc(db, 'tests', testId),
+    stripUndefined({
+      ...patch,
+      updatedAt: Date.now(),
+    })
+  );
 }
 
 /**
- * Loads `tests/{testId}` and its `assets` subcollection in parallel (~2–4 reads total!)
- * and rehydrates all `asset:...` references back to data URLs in memory.
+ * Reads ONLY the lightweight lobby doc `tests/{testId}` (safe before `scheduledStart`).
  */
-export async function getTestWithAssets(testId: string): Promise<TestDocument | null> {
+export async function loadTestLobby(testId: string): Promise<TestDocument | null> {
   const db = getFirebaseDb();
-  const [testSnap, assetsSnap] = await Promise.all([
-    getDoc(doc(db, 'tests', testId)),
+  const snap = await getDoc(doc(db, 'tests', testId));
+  if (!snap.exists()) return null;
+
+  const data = snap.data() as Partial<Omit<TestDocument, 'id'>>;
+  const embeddedQuestions = Array.isArray(data.questions) ? data.questions : [];
+  const questionCount =
+    typeof data.questionCount === 'number' ? data.questionCount : embeddedQuestions.length;
+  const subjects =
+    Array.isArray(data.subjects) && data.subjects.length > 0
+      ? data.subjects
+      : deriveSubjects(embeddedQuestions);
+
+  return {
+    ...(data as Omit<TestDocument, 'id'>),
+    id: snap.id,
+    scheduleMode: data.scheduleMode === 'scheduled' ? 'scheduled' : 'flexible',
+    scheduledStart: data.scheduledStart ?? null,
+    scheduledEnd: data.scheduledEnd ?? null,
+    questions: embeddedQuestions,
+    questionCount,
+    subjects,
+  };
+}
+
+/**
+ * Reads `tests/{testId}/paper/content` + `assets/chunk_*` in parallel and rehydrates
+ * all image references. Falls back to legacy `tests/{testId}.questions` if `paper/content`
+ * does not exist yet.
+ */
+export async function loadTestQuestions(testId: string): Promise<Question[]> {
+  const db = getFirebaseDb();
+  const [paperSnap, assetsSnap] = await Promise.all([
+    getDoc(doc(db, 'tests', testId, 'paper', 'content')),
     getDocs(collection(db, 'tests', testId, 'assets')).catch(() => null),
   ]);
 
-  if (!testSnap.exists()) return null;
+  let rawQuestions: Question[] = [];
 
-  const data = testSnap.data() as Omit<TestDocument, 'id'>;
+  if (paperSnap.exists()) {
+    const paperData = paperSnap.data() as { questions?: Question[] };
+    rawQuestions = Array.isArray(paperData?.questions) ? paperData.questions : [];
+  } else {
+    const lobbySnap = await getDoc(doc(db, 'tests', testId));
+    if (lobbySnap.exists()) {
+      const lobbyData = lobbySnap.data() as { questions?: Question[] };
+      rawQuestions = Array.isArray(lobbyData?.questions) ? lobbyData.questions : [];
+    }
+  }
+
   const assetMap: Record<string, string> = {};
-
   if (assetsSnap && !assetsSnap.empty) {
     assetsSnap.docs.forEach((d) => {
       const chunkData = d.data() as { items?: Record<string, string> };
@@ -238,9 +363,81 @@ export async function getTestWithAssets(testId: string): Promise<TestDocument | 
     });
   }
 
+  return rehydrateQuestionsWithAssets(rawQuestions, assetMap);
+}
+
+/**
+ * Full test loader (lobby + paper + rehydrated assets) for teacher analytics / results.
+ */
+export async function getTestWithAssets(testId: string): Promise<TestDocument | null> {
+  const lobby = await loadTestLobby(testId);
+  if (!lobby) return null;
+
+  const questions = await loadTestQuestions(testId);
   return {
-    id: testSnap.id,
-    ...data,
-    questions: rehydrateQuestionsWithAssets(data.questions || [], assetMap),
+    ...lobby,
+    questions,
+    questionCount: questions.length,
+    subjects: deriveSubjects(questions),
   };
+}
+
+/**
+ * Extends a scheduled test's `scheduledEnd` forward by `addMinutes`.
+ */
+export async function extendTestWindow(
+  testId: string,
+  addMinutes: number
+): Promise<{ scheduledEnd: Timestamp; durationMinutes: number }> {
+  const db = getFirebaseDb();
+  const snap = await getDoc(doc(db, 'tests', testId));
+  if (!snap.exists()) throw new Error('Test not found.');
+
+  const data = snap.data() as Partial<TestDocument>;
+  const startMs = timestampToMillis(data.scheduledStart);
+  const currentEndMs = timestampToMillis(data.scheduledEnd) ?? Date.now();
+  const baseMs = Math.max(Date.now(), currentEndMs);
+  const newEndMs = baseMs + addMinutes * 60 * 1000;
+  const newEndTs = Timestamp.fromMillis(newEndMs);
+
+  const nextDuration =
+    startMs && newEndMs > startMs
+      ? Math.max(5, Math.round((newEndMs - startMs) / 60000))
+      : Math.max(5, (data.durationMinutes || 60) + addMinutes);
+
+  await updateDoc(
+    doc(db, 'tests', testId),
+    stripUndefined({
+      scheduledEnd: newEndTs,
+      durationMinutes: nextDuration,
+      updatedAt: Date.now(),
+    })
+  );
+
+  return { scheduledEnd: newEndTs, durationMinutes: nextDuration };
+}
+
+/**
+ * Updates a test's scheduling mode and start/end window.
+ */
+export async function updateTestSchedule(
+  testId: string,
+  input: {
+    scheduleMode: ScheduleMode;
+    scheduledStart: Timestamp | null;
+    scheduledEnd: Timestamp | null;
+    durationMinutes: number;
+  }
+): Promise<void> {
+  const db = getFirebaseDb();
+  await updateDoc(
+    doc(db, 'tests', testId),
+    stripUndefined({
+      scheduleMode: input.scheduleMode,
+      scheduledStart: input.scheduleMode === 'scheduled' ? input.scheduledStart : null,
+      scheduledEnd: input.scheduleMode === 'scheduled' ? input.scheduledEnd : null,
+      durationMinutes: Math.max(5, Math.round(input.durationMinutes)),
+      updatedAt: Date.now(),
+    })
+  );
 }

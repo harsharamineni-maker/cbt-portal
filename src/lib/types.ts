@@ -1,3 +1,5 @@
+import type { Timestamp } from 'firebase/firestore';
+
 export type Subject =
   | 'Mathematics'
   | 'Physics'
@@ -74,6 +76,8 @@ export type ExamPreset = 'JEE_MAIN' | 'EAPCET' | 'NEET' | 'CUSTOM';
 
 export type TestStatus = 'draft' | 'published' | 'closed';
 
+export type ScheduleMode = 'flexible' | 'scheduled';
+
 export interface MarkingScheme {
   correct: number;
   wrong: number; // positive magnitude to subtract for wrong MCQ (e.g. 1 means -1)
@@ -104,6 +108,11 @@ export interface TestDocument {
   status: TestStatus;
   instructions: string;
   questions: Question[];
+  questionCount?: number;
+  subjects?: string[];
+  scheduleMode?: ScheduleMode;
+  scheduledStart?: Timestamp | null;
+  scheduledEnd?: Timestamp | null;
   createdAt: number;
   updatedAt?: number;
 }

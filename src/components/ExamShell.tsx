@@ -6,9 +6,10 @@ import { QuestionArea } from '@/components/QuestionArea';
 import { ActionDock } from '@/components/ActionDock';
 import { QuestionPalette } from '@/components/QuestionPalette';
 import { SubmitModal } from '@/components/SubmitModal';
-import { MarkingScheme, Question, QuestionStatus, Subject } from '@/lib/types';
-import { getQuestionType } from '@/lib/scoring';
-import { ShieldAlert, X } from 'lucide-react';
+import { MarkingScheme, Question, QuestionStatus, ScheduleMode, Subject } from '@/lib/types';
+import { getQuestionType, hasValidAnswerForQuestion } from '@/lib/scoring';
+import { getSyncedNow } from '@/lib/serverTime';
+import { Clock, Loader2, ShieldAlert, X } from 'lucide-react';
 
 export interface ExamSnapshot {
   currentSubject: Subject;
@@ -33,8 +34,17 @@ interface ExamShellProps {
   initialSnapshot?: Partial<ExamSnapshot>;
   enableSoftProctoring?: boolean;
   submitting?: boolean;
+  scheduleMode?: ScheduleMode;
+  scheduledEndMs?: number | null;
+  clockOffset?: number;
+  lateJoinNotice?: string | null;
+  onCheckExtension?: () => Promise<{
+    extended: boolean;
+    newEndMs?: number | null;
+    switchedToFlexible?: boolean;
+  }>;
   onPersist?: (snapshot: ExamSnapshot) => void;
-  onSubmit: (snapshot: ExamSnapshot) => void;
+  onSubmit: (snapshot: ExamSnapshot, meta?: { isAutoSubmit?: boolean }) => void;
 }
 
 export function ExamShell({
@@ -51,6 +61,11 @@ export function ExamShell({
   initialSnapshot,
   enableSoftProctoring = true,
   submitting = false,
+  scheduleMode = 'flexible',
+  scheduledEndMs = null,
+  clockOffset = 0,
+  lateJoinNotice = null,
+  onCheckExtension,
   onPersist,
   onSubmit,
 }: ExamShellProps) {
@@ -83,11 +98,24 @@ export function ExamShell({
     }
     return firstQuestionInDefault ? { [firstQuestionInDefault.id]: 'unanswered' } : {};
   });
-  const [timeRemaining, setTimeRemaining] = useState<number>(
-    typeof initialSnapshot?.timeRemaining === 'number' && initialSnapshot.timeRemaining > 0
+  const [activeScheduleMode, setActiveScheduleMode] = useState<ScheduleMode>(scheduleMode);
+  const [activeEndMs, setActiveEndMs] = useState<number | null>(scheduledEndMs);
+
+  const [timeRemaining, setTimeRemaining] = useState<number>(() => {
+    if (scheduleMode === 'scheduled' && scheduledEndMs) {
+      return Math.max(
+        0,
+        Math.min(
+          durationSeconds,
+          Math.floor((scheduledEndMs - getSyncedNow(clockOffset)) / 1000)
+        )
+      );
+    }
+    return typeof initialSnapshot?.timeRemaining === 'number' &&
+      initialSnapshot.timeRemaining > 0
       ? initialSnapshot.timeRemaining
-      : durationSeconds
-  );
+      : durationSeconds;
+  });
   const [tabSwitchCount, setTabSwitchCount] = useState<number>(
     initialSnapshot?.tabSwitchCount ?? 0
   );
@@ -96,8 +124,12 @@ export function ExamShell({
   const [mobilePaletteOpen, setMobilePaletteOpen] = useState(false);
   const [paletteCollapsed, setPaletteCollapsed] = useState(false);
   const [warningToast, setWarningToast] = useState<string | null>(null);
+  const [extensionToast, setExtensionToast] = useState<string | null>(null);
+  const [showLateNotice, setShowLateNotice] = useState(Boolean(lateJoinNotice));
+  const [checkingExtension, setCheckingExtension] = useState(false);
 
   const hasSubmittedRef = useRef(false);
+  const checkingExtensionRef = useRef(false);
   const snapshotRef = useRef<ExamSnapshot>({
     currentSubject,
     currentQuestionIndex,
@@ -146,32 +178,88 @@ export function ExamShell({
     tabSwitchCount,
   ]);
 
-  const triggerSubmit = useCallback(() => {
-    if (hasSubmittedRef.current) return;
-    hasSubmittedRef.current = true;
-    setIsSubmitModalOpen(false);
-    onSubmit(snapshotRef.current);
-  }, [onSubmit]);
+  const triggerSubmit = useCallback(
+    (isAutoSubmit = false) => {
+      if (hasSubmittedRef.current) return;
+      hasSubmittedRef.current = true;
+      setIsSubmitModalOpen(false);
+      onSubmit(snapshotRef.current, { isAutoSubmit });
+    },
+    [onSubmit]
+  );
 
-  // Countdown Timer (auto-submit at 00:00:00)
+  // Countdown Timer (synced strictly to server-time endMs in scheduled mode)
   useEffect(() => {
     const id = setInterval(() => {
-      setTimeRemaining((prev) => {
-        if (prev <= 1) {
-          clearInterval(id);
-          return 0;
-        }
-        return prev - 1;
-      });
+      if (hasSubmittedRef.current || checkingExtensionRef.current) return;
+
+      if (activeScheduleMode === 'scheduled' && activeEndMs) {
+        const rem = Math.max(
+          0,
+          Math.min(
+            durationSeconds,
+            Math.floor((activeEndMs - getSyncedNow(clockOffset)) / 1000)
+          )
+        );
+        setTimeRemaining(rem);
+        return;
+      }
+
+      setTimeRemaining((prev) => (prev <= 1 ? 0 : prev - 1));
     }, 1000);
     return () => clearInterval(id);
-  }, []);
+  }, [activeScheduleMode, activeEndMs, clockOffset, durationSeconds]);
+
+  // Handle 00:00:00 — check live teacher extension once in scheduled mode before auto-submit
+  useEffect(() => {
+    if (timeRemaining > 0 || hasSubmittedRef.current || checkingExtensionRef.current) return;
+
+    if (activeScheduleMode === 'scheduled' && onCheckExtension) {
+      checkingExtensionRef.current = true;
+      const runCheck = async () => {
+        setCheckingExtension(true);
+        try {
+          const res = await onCheckExtension();
+          if (res.switchedToFlexible) {
+            setActiveScheduleMode('flexible');
+            setActiveEndMs(null);
+            setTimeRemaining(Math.max(60, snapshotRef.current.timeRemaining || 60));
+            setExtensionToast('Teacher switched this exam to Flexible mode — you may continue.');
+            setCheckingExtension(false);
+            checkingExtensionRef.current = false;
+            return;
+          }
+          if (res.extended && res.newEndMs && res.newEndMs > getSyncedNow(clockOffset) + 5000) {
+            const nextRem = Math.max(
+              1,
+              Math.floor((res.newEndMs - getSyncedNow(clockOffset)) / 1000)
+            );
+            setActiveEndMs(res.newEndMs);
+            setTimeRemaining(nextRem);
+            setExtensionToast('Teacher extended exam time!');
+            setCheckingExtension(false);
+            checkingExtensionRef.current = false;
+            return;
+          }
+        } catch {
+          // Proceed to auto-submit safely if extension check fails
+        }
+        setCheckingExtension(false);
+        checkingExtensionRef.current = false;
+        triggerSubmit(true);
+      };
+      void runCheck();
+      return;
+    }
+
+    triggerSubmit(true);
+  }, [timeRemaining, activeScheduleMode, onCheckExtension, clockOffset, triggerSubmit]);
 
   useEffect(() => {
-    if (timeRemaining <= 0 && !hasSubmittedRef.current) {
-      triggerSubmit();
-    }
-  }, [timeRemaining, triggerSubmit]);
+    if (!extensionToast) return;
+    const t = setTimeout(() => setExtensionToast(null), 6000);
+    return () => clearTimeout(t);
+  }, [extensionToast]);
 
   // Soft Proctoring: visibilitychange listener
   useEffect(() => {
@@ -271,6 +359,19 @@ export function ExamShell({
   const handleOptionSelect = useCallback(
     (value: string) => {
       if (!currentQuestion) return;
+      if (getQuestionType(currentQuestion) === 'NUMERICAL' && value === '') {
+        setUserAnswers((prev) => {
+          const next = { ...prev };
+          delete next[currentQuestion.id];
+          return next;
+        });
+        setQuestionStatus((prev) => ({
+          ...prev,
+          [currentQuestion.id]:
+            prev[currentQuestion.id] === 'answered_and_review' ? 'review' : 'unanswered',
+        }));
+        return;
+      }
       setUserAnswers((prev) => ({ ...prev, [currentQuestion.id]: value }));
     },
     [currentQuestion]
@@ -284,8 +385,9 @@ export function ExamShell({
   }, [currentQuestionIndex, activeQuestions, visitQuestion]);
 
   const hasValidAnswer = (qId: string) => {
-    const v = userAnswers[qId];
-    return typeof v === 'string' && v.trim().length > 0 && v.trim() !== '-';
+    const q = questions.find((item) => item.id === qId);
+    if (!q) return false;
+    return hasValidAnswerForQuestion(q, userAnswers[qId]);
   };
 
   // NTA Green: Save & Next
@@ -367,6 +469,39 @@ export function ExamShell({
 
   return (
     <div className="flex flex-col h-dvh max-h-dvh w-full max-w-full bg-white overflow-hidden relative">
+      {/* Freeze Overlay during live extension check / final submission */}
+      {(checkingExtension || submitting) && (
+        <div className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-[1px] flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-300 rounded-lg shadow-xl px-6 py-5 max-w-sm w-full text-center space-y-2.5">
+            <Loader2 className="w-6 h-6 animate-spin text-[#0284c7] mx-auto" />
+            <p className="text-sm font-bold text-slate-900">
+              {checkingExtension
+                ? "Time's up — checking exam window & submitting..."
+                : 'Submitting your exam safely...'}
+            </p>
+            <p className="text-xs text-slate-600">
+              Your answers are preserved locally. Please keep this tab open.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Teacher Time Extension Toast */}
+      {extensionToast && (
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 max-w-md bg-emerald-50 border border-emerald-500 text-emerald-900 rounded shadow-lg px-4 py-2.5 flex items-center gap-2.5">
+          <Clock className="w-4 h-4 text-emerald-700 shrink-0" />
+          <p className="text-xs font-bold">{extensionToast}</p>
+          <button
+            type="button"
+            onClick={() => setExtensionToast(null)}
+            className="text-emerald-700 hover:text-emerald-950 ml-1"
+            aria-label="Dismiss extension notice"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Soft Proctoring Warning Toast */}
       {warningToast && (
         <div className="fixed top-20 right-4 z-50 max-w-sm bg-amber-50 border border-amber-500 text-amber-900 rounded shadow-lg p-3 flex items-start gap-2.5">
@@ -403,6 +538,19 @@ export function ExamShell({
 
       <div className="flex-1 min-h-0 w-full flex overflow-hidden">
         <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+          {showLateNotice && lateJoinNotice && (
+            <div className="shrink-0 bg-amber-50 border-b border-amber-200 px-4 py-1.5 flex items-center justify-between gap-2 text-xs text-amber-900">
+              <span className="font-medium">{lateJoinNotice}</span>
+              <button
+                type="button"
+                onClick={() => setShowLateNotice(false)}
+                className="text-amber-700 hover:text-amber-950 cursor-pointer"
+                aria-label="Dismiss late join notice"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
           {currentQuestion ? (
             <QuestionArea
               question={currentQuestion}
@@ -447,7 +595,7 @@ export function ExamShell({
       <SubmitModal
         isOpen={isSubmitModalOpen}
         onClose={() => setIsSubmitModalOpen(false)}
-        onConfirm={triggerSubmit}
+        onConfirm={() => triggerSubmit(false)}
         timeRemaining={timeRemaining}
         tabSwitchCount={tabSwitchCount}
         submitting={submitting}

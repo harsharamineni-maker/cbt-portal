@@ -18,7 +18,7 @@ export function rankSubmissions(submissions: SubmissionDocument[]): RankedSubmis
 }
 
 function getSubjectsFromTest(test: TestDocument): string[] {
-  return Array.from(new Set(test.questions.map((q) => q.subject)));
+  return Array.from(new Set((test.questions || []).map((q) => q.subject || 'General')));
 }
 
 function getSubjectScore(sub: SubmissionDocument, subject: string): number {
@@ -88,11 +88,11 @@ export async function downloadRankListPdf(
     year: 'numeric',
   });
   doc.setFontSize(9);
-  doc.text(`Published: ${dateStr}  |  Preset: ${test.examPreset.replace('_', ' ')}`, textStartX, 74);
+  doc.text(`Published: ${dateStr}  |  Preset: ${(test.examPreset || 'CUSTOM').replace('_', ' ')}`, textStartX, 74);
 
   // Batch Summary Bar
   const totalStudents = ranked.length;
-  const maxScore = ranked[0]?.maxScore ?? test.questions.length * test.markingScheme.correct;
+  const maxScore = ranked[0]?.maxScore ?? (test.questions || []).length * (test.markingScheme?.correct ?? 4);
   const avgScore =
     totalStudents > 0
       ? (ranked.reduce((sum, s) => sum + s.score, 0) / totalStudents).toFixed(1)
@@ -143,8 +143,8 @@ export async function downloadRankListPdf(
 
   const body = ranked.map((s) => [
     `#${s.rank}`,
-    s.studentName,
-    s.rollNumber,
+    s.studentName || 'Student',
+    s.rollNumber || '—',
     ...subjects.map((sub) => String(getSubjectScore(s, sub))),
     `${s.score}/${s.maxScore}`,
     `${s.accuracy}%`,
@@ -195,7 +195,7 @@ export function buildWhatsAppRankMessage(
     year: 'numeric',
   });
   const total = ranked.length;
-  const maxScore = ranked[0]?.maxScore ?? test.questions.length * test.markingScheme.correct;
+  const maxScore = ranked[0]?.maxScore ?? (test.questions || []).length * (test.markingScheme?.correct ?? 4);
   const avgScore =
     total > 0 ? (ranked.reduce((s, r) => s + r.score, 0) / total).toFixed(1) : '0';
   const highest = total > 0 ? ranked[0].score : 0;
@@ -220,7 +220,7 @@ export function buildWhatsAppRankMessage(
       const medal =
         s.rank === 1 ? '🥇' : s.rank === 2 ? '🥈' : s.rank === 3 ? '🥉' : `${s.rank}.`;
       lines.push(
-        `${medal} *${s.studentName}* (${s.rollNumber}) — *${s.score}/${s.maxScore}* (${s.accuracy}%)`
+        `${medal} *${s.studentName || 'Student'}* (${s.rollNumber || '—'}) — *${s.score}/${s.maxScore}* (${s.accuracy}%)`
       );
     });
   }
@@ -262,8 +262,8 @@ export function downloadFullCsv(
 
   const rows = ranked.map((s) => [
     s.rank,
-    s.studentName,
-    s.rollNumber,
+    s.studentName || 'Student',
+    s.rollNumber || '—',
     s.batchName || 'General',
     ...subjects.map((sub) => getSubjectScore(s, sub)),
     s.score,

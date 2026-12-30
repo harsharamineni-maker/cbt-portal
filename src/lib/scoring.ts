@@ -4,13 +4,43 @@ export function getQuestionType(q: Question): QuestionType {
   return q.questionType === 'NUMERICAL' ? 'NUMERICAL' : 'MCQ';
 }
 
+/**
+ * Returns true ONLY if a raw numerical response represents a real number
+ * (rejects empty string, "-", ".", "-.", "+.").
+ */
+export function hasValidNumericalInput(raw?: string | null): boolean {
+  if (typeof raw !== 'string') return false;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === '-' || trimmed === '.' || trimmed === '-.' || trimmed === '+.') {
+    return false;
+  }
+  const num = Number(trimmed);
+  return Number.isFinite(num);
+}
+
+/**
+ * Returns true if the student has entered a gradable answer for this question
+ * (used identically by scoring engine AND ExamShell palette status upgrades).
+ */
+export function hasValidAnswerForQuestion(q: Question, raw?: string | null): boolean {
+  if (typeof raw !== 'string') return false;
+  if (getQuestionType(q) === 'NUMERICAL') {
+    return hasValidNumericalInput(raw);
+  }
+  return raw.trim().length > 0;
+}
+
+function normalizeNumericValue(raw: string): number | null {
+  if (!hasValidNumericalInput(raw)) return null;
+  const num = Number(raw.trim());
+  if (!Number.isFinite(num)) return null;
+  // Normalize -0 -> 0
+  return Object.is(num, -0) ? 0 : num;
+}
+
 export function isQuestionKeyed(q: Question): boolean {
   if (getQuestionType(q) === 'NUMERICAL') {
-    return (
-      typeof q.correctAnswer === 'string' &&
-      q.correctAnswer.trim().length > 0 &&
-      !Number.isNaN(Number(q.correctAnswer.trim()))
-    );
+    return hasValidNumericalInput(q.correctAnswer);
   }
   return q.correctOption !== null && ['A', 'B', 'C', 'D'].includes(q.correctOption);
 }
@@ -27,35 +57,31 @@ export function evaluateNumericalAnswer(
   correctRaw: string,
   tolerance?: number
 ): boolean {
-  const sTrim = studentRaw.trim();
-  const cTrim = correctRaw.trim();
-  if (!sTrim || !cTrim) return false;
+  const sVal = normalizeNumericValue(studentRaw);
+  const cVal = normalizeNumericValue(correctRaw);
+  if (sVal === null || cVal === null) return false;
 
-  const sVal = Number(sTrim);
-  const cVal = Number(cTrim);
-  if (!Number.isFinite(sVal) || !Number.isFinite(cVal)) return false;
-
-  // Determine tolerance: explicit override > 0.01 for decimals > exact (0) for integers
-  const isIntegerKey = Number.isInteger(cVal) && !cTrim.includes('.');
+  // Use nullish coalescing so explicit 0 means exact integer match
+  const isIntegerKey = Number.isInteger(cVal) && !correctRaw.trim().includes('.');
   const tol =
-    typeof tolerance === 'number' && !Number.isNaN(tolerance)
+    typeof tolerance === 'number' && Number.isFinite(tolerance)
       ? Math.max(0, tolerance)
       : isIntegerKey
       ? 0
       : 0.01;
 
-  // Use small epsilon to handle IEEE-754 floating-point subtraction quirks (e.g. 2.5 - 2.49)
+  // Small epsilon avoids IEEE-754 subtraction quirks (e.g. 2.5 - 2.49)
   return Math.abs(sVal - cVal) <= tol + 1e-9;
 }
 
 export function isAnswerCorrect(q: Question, studentResponse?: string): boolean {
-  if (!studentResponse || !studentResponse.trim()) return false;
+  if (!hasValidAnswerForQuestion(q, studentResponse)) return false;
   if (getQuestionType(q) === 'NUMERICAL') {
     if (!q.correctAnswer) return false;
-    return evaluateNumericalAnswer(studentResponse, q.correctAnswer, q.answerTolerance);
+    return evaluateNumericalAnswer(studentResponse!, q.correctAnswer, q.answerTolerance);
   }
   if (!q.correctOption) return false;
-  return studentResponse.trim().toUpperCase() === q.correctOption;
+  return studentResponse!.trim().toUpperCase() === q.correctOption;
 }
 
 export function getExpectedAnswerDisplay(q: Question): string | null {
@@ -85,10 +111,11 @@ export function computeTestScore(
   const subjectMap: Record<string, SubjectBreakdownItem> = {};
   const topicMap: Record<string, TopicStat> = {};
 
-  questions.forEach((q) => {
-    if (!subjectMap[q.subject]) {
-      subjectMap[q.subject] = {
-        subject: q.subject,
+  (questions || []).forEach((q) => {
+    const subjectName = q.subject || 'General';
+    if (!subjectMap[subjectName]) {
+      subjectMap[subjectName] = {
+        subject: subjectName,
         total: 0,
         gradedTotal: 0,
         correct: 0,
@@ -102,11 +129,11 @@ export function computeTestScore(
       };
     }
 
-    const topicName = q.topic?.trim() || `${q.subject} General`;
-    const topicKey = `${q.subject}::${topicName}`;
+    const topicName = q.topic?.trim() || `${subjectName} General`;
+    const topicKey = `${subjectName}::${topicName}`;
     if (!topicMap[topicKey]) {
       topicMap[topicKey] = {
-        subject: q.subject,
+        subject: subjectName,
         topic: topicName,
         total: 0,
         correct: 0,
@@ -116,12 +143,12 @@ export function computeTestScore(
       };
     }
 
-    const st = subjectMap[q.subject];
+    const st = subjectMap[subjectName];
     const tp = topicMap[topicKey];
     st.total++;
 
-    const rawAns = answers[q.id];
-    const hasAns = typeof rawAns === 'string' && rawAns.trim().length > 0;
+    const rawAns = answers?.[q.id];
+    const hasAns = hasValidAnswerForQuestion(q, rawAns);
 
     if (!isQuestionKeyed(q)) {
       st.pendingKey++;
@@ -206,5 +233,4 @@ export function formatDurationCompact(seconds: number): string {
   return `${rem}s`;
 }
 
-// Re-export OptionId convenience for consumers
 export type { OptionId };

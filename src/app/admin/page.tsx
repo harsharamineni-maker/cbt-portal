@@ -13,13 +13,23 @@ import {
   countTestSubmissions,
   updateTestStatus,
   deleteTest,
+  extendTestWindow,
+  updateTestSchedule,
 } from '@/lib/firestoreHelpers';
 import { compressImageFile } from '@/lib/imageCompress';
-import { InstituteProfile, TestDocument, TestStatus } from '@/lib/types';
+import { InstituteProfile, ScheduleMode, TestDocument, TestStatus } from '@/lib/types';
 import { formatMarkingBadge } from '@/lib/presets';
 import { formatExpiryDate, getPlanLabel } from '@/lib/approvedTeachers';
+import {
+  fetchServerClockOffset,
+  getScheduleBadge,
+  getSyncedNow,
+  timestampToMillis,
+} from '@/lib/serverTime';
 import { InstitutionalNav } from '@/components/institutional/InstitutionalNav';
 import { TeacherAccessGate } from '@/components/institutional/TeacherAccessGate';
+import { ScheduleEditModal } from '@/components/institutional/ScheduleEditModal';
+import { Timestamp } from 'firebase/firestore';
 import {
   Plus,
   Copy,
@@ -36,6 +46,8 @@ import {
   AlertCircle,
   FileText,
   ShieldCheck,
+  CalendarClock,
+  TimerReset,
 } from 'lucide-react';
 
 const MAX_LOGO_BYTES = 40 * 1024;
@@ -72,6 +84,11 @@ export default function AdminDashboardPage() {
   const [loadingData, setLoadingData] = useState(true);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [error, setError] = useState('');
+  const [toastMsg, setToastMsg] = useState('');
+  const [clockOffset, setClockOffset] = useState(0);
+  const [syncedNowMs, setSyncedNowMs] = useState(0);
+  const [editingScheduleTest, setEditingScheduleTest] = useState<TestDocument | null>(null);
+  const [extendingId, setExtendingId] = useState<string | null>(null);
 
   const logoInputRef = useRef<HTMLInputElement>(null);
 
@@ -87,11 +104,14 @@ export default function AdminDashboardPage() {
 
     async function fetchAll() {
       try {
-        const [inst, teacherTests] = await Promise.all([
+        const [inst, teacherTests, offset] = await Promise.all([
           getInstitute(user!.uid),
           getTeacherTests(user!.uid),
+          fetchServerClockOffset(),
         ]);
         if (cancelled) return;
+        setClockOffset(offset);
+        setSyncedNowMs(getSyncedNow(offset));
         if (inst) {
           setInstitute(inst);
           if (inst.logoDataUrl) {
@@ -165,6 +185,62 @@ export default function AdminDashboardPage() {
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to update status.');
     }
+  };
+
+  const handleExtend15Min = async (test: TestDocument) => {
+    if (!test.id) return;
+    setExtendingId(test.id);
+    setError('');
+    try {
+      const updated = await extendTestWindow(test.id, 15);
+      setTests((prev) =>
+        prev.map((t) =>
+          t.id === test.id
+            ? {
+                ...t,
+                scheduledEnd: updated.scheduledEnd,
+                durationMinutes: updated.durationMinutes,
+              }
+            : t
+        )
+      );
+      setSyncedNowMs(getSyncedNow(clockOffset));
+      setToastMsg(`Extended "${test.title}" by +15 minutes.`);
+      setTimeout(() => setToastMsg(''), 4000);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to extend test time.');
+    } finally {
+      setExtendingId(null);
+    }
+  };
+
+  const handleSaveScheduleEdit = async (
+    test: TestDocument,
+    input: {
+      scheduleMode: ScheduleMode;
+      scheduledStart: Timestamp | null;
+      scheduledEnd: Timestamp | null;
+      durationMinutes: number;
+    }
+  ) => {
+    if (!test.id) return;
+    await updateTestSchedule(test.id, input);
+    setTests((prev) =>
+      prev.map((t) =>
+        t.id === test.id
+          ? {
+              ...t,
+              scheduleMode: input.scheduleMode,
+              scheduledStart: input.scheduledStart,
+              scheduledEnd: input.scheduledEnd,
+              durationMinutes: input.durationMinutes,
+            }
+          : t
+      )
+    );
+    setSyncedNowMs(getSyncedNow(clockOffset));
+    setToastMsg(`Updated schedule for "${test.title}".`);
+    setTimeout(() => setToastMsg(''), 4000);
   };
 
   const handleDeleteTest = async (test: TestDocument) => {
@@ -317,6 +393,13 @@ export default function AdminDashboardPage() {
           <div className="bg-rose-50 border border-rose-200 rounded-xl p-4 text-xs text-[#BE123C] flex items-center gap-2.5">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{error}</span>
+          </div>
+        )}
+
+        {toastMsg && (
+          <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 text-xs text-[#15803D] font-medium flex items-center gap-2">
+            <Check className="w-4 h-4 shrink-0" />
+            <span>{toastMsg}</span>
           </div>
         )}
 
@@ -560,6 +643,19 @@ export default function AdminDashboardPage() {
                       ? 'text-[#BE123C] bg-rose-50 border-rose-200'
                       : 'text-[#525B70] bg-[#F3EFE6] border-[#E5DFD3]';
 
+                  const startMs = timestampToMillis(t.scheduledStart);
+                  const endMs = timestampToMillis(t.scheduledEnd);
+                  const schedBadge = getScheduleBadge(t.scheduleMode, startMs, endMs, syncedNowMs);
+                  const schedBadgeClass =
+                    schedBadge.state === 'live'
+                      ? 'bg-emerald-50 text-[#15803D] border-emerald-200'
+                      : schedBadge.state === 'upcoming'
+                      ? 'bg-[#FBF6EA] text-[#8F6B24] border-[#C89D46]/50'
+                      : schedBadge.state === 'ended'
+                      ? 'bg-rose-50 text-[#BE123C] border-rose-200'
+                      : 'bg-[#F3EFE6] text-[#525B70] border-[#E5DFD3]';
+                  const qCountDisplay = t.questionCount ?? t.questions?.length ?? 0;
+
                   return (
                     <div
                       key={testId}
@@ -573,6 +669,12 @@ export default function AdminDashboardPage() {
                             >
                               {t.status}
                             </span>
+                            <span
+                              className={`inline-flex items-center gap-1 font-mono text-[10px] font-semibold px-2.5 py-0.5 rounded-full border ${schedBadgeClass}`}
+                            >
+                              <CalendarClock className="w-3 h-3" />
+                              {schedBadge.label}
+                            </span>
                             <span className="font-mono text-[10px] text-[#525B70]">
                               {t.examPreset.replace('_', ' ')} · {formatMarkingBadge(t.markingScheme)}
                             </span>
@@ -584,7 +686,7 @@ export default function AdminDashboardPage() {
                             <span className="inline-flex items-center gap-1">
                               <Clock className="w-3 h-3 text-[#B58A38]" /> {t.durationMinutes}m
                             </span>
-                            <span>{t.questions?.length || 0} Qs</span>
+                            <span>{qCountDisplay} Qs</span>
                             <span className="inline-flex items-center gap-1 text-[#0F1D3A] font-semibold">
                               <Users className="w-3 h-3 text-[#B58A38]" /> {count} submitted
                             </span>
@@ -643,6 +745,33 @@ export default function AdminDashboardPage() {
                           <BarChart3 className="w-3.5 h-3.5 text-[#E6C77A]" /> View Results
                         </Link>
 
+                        {t.scheduleMode === 'scheduled' && (
+                          <button
+                            type="button"
+                            disabled={extendingId === testId}
+                            onClick={() => handleExtend15Min(t)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-[#C89D46]/55 bg-[#FBF6EA] hover:bg-[#f4e9cc] text-[#8F6B24] disabled:opacity-50 cursor-pointer"
+                            title="Push scheduled end time forward by 15 minutes"
+                          >
+                            {extendingId === testId ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <TimerReset className="w-3 h-3" />
+                            )}
+                            +15 Min
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={() => setEditingScheduleTest(t)}
+                          className="inst-outline-btn inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer"
+                          title="Edit exam schedule or switch to Flexible"
+                        >
+                          <CalendarClock className="w-3 h-3 text-[#B58A38]" />
+                          Schedule
+                        </button>
+
                         <button
                           type="button"
                           onClick={() => handleToggleStatus(t)}
@@ -672,6 +801,14 @@ export default function AdminDashboardPage() {
           </div>
         </div>
       </main>
+
+      {editingScheduleTest && (
+        <ScheduleEditModal
+          test={editingScheduleTest}
+          onClose={() => setEditingScheduleTest(null)}
+          onSave={(input) => handleSaveScheduleEdit(editingScheduleTest, input)}
+        />
+      )}
     </div>
   );
 }

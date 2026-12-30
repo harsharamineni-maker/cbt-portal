@@ -30,6 +30,10 @@ function formatInlineDisplayFrac(expr: string): string {
   return expr;
 }
 
+function normalizeCommandEscapes(expr: string): string {
+  return expr.replace(/\\\\([a-zA-Z]+)/g, '\\$1');
+}
+
 function SafeInlineMath({
   math,
   padded = false,
@@ -39,7 +43,7 @@ function SafeInlineMath({
   padded?: boolean;
   compact?: boolean;
 }) {
-  const sanitized = sanitizeLatex(math);
+  const sanitized = sanitizeLatex(normalizeCommandEscapes(math));
   if (!sanitized) return null;
   const safe = formatInlineDisplayFrac(sanitized);
 
@@ -55,6 +59,7 @@ function SafeInlineMath({
     >
       <InlineMath
         math={safe}
+        errorColor="#b91c1c"
         renderError={() => <span className="whitespace-pre-wrap break-words">{sanitized}</span>}
       />
     </span>
@@ -62,13 +67,14 @@ function SafeInlineMath({
 }
 
 function SafeBlockMath({ math }: { math: string }) {
-  const safe = sanitizeLatex(math);
+  const safe = sanitizeLatex(normalizeCommandEscapes(math));
   if (!safe) return null;
 
   return (
     <div className="my-2 overflow-x-auto py-2 max-w-full thin-scrollbar">
       <BlockMath
         math={safe}
+        errorColor="#b91c1c"
         renderError={() => <span className="whitespace-pre-wrap break-words">{safe}</span>}
       />
     </div>

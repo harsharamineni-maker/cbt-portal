@@ -11,7 +11,7 @@ import {
   buildWhatsAppRankMessage,
   downloadFullCsv,
 } from '@/lib/exportUtils';
-import { formatDurationCompact, isAnswerCorrect, isQuestionKeyed } from '@/lib/scoring';
+import { formatDurationCompact, hasValidAnswerForQuestion, isAnswerCorrect, isQuestionKeyed } from '@/lib/scoring';
 import { SubmissionDocument, TestDocument } from '@/lib/types';
 import {
   ArrowLeft,
@@ -93,7 +93,7 @@ export default function TeacherTestResultsPage({
   const ranked = useMemo(() => rankSubmissions(submissions), [submissions]);
 
   const subjects = useMemo(
-    () => (test ? Array.from(new Set(test.questions.map((q) => q.subject))) : []),
+    () => (test ? Array.from(new Set((test.questions || []).map((q) => q.subject || 'General'))) : []),
     [test]
   );
 
@@ -111,8 +111,8 @@ export default function TeacherTestResultsPage({
       const batchMatch = batchFilter === 'ALL' || (s.batchName || 'General') === batchFilter;
       const textMatch =
         !q ||
-        s.studentName.toLowerCase().includes(q) ||
-        s.rollNumber.toLowerCase().includes(q);
+        (s.studentName || '').toLowerCase().includes(q) ||
+        (s.rollNumber || '').toLowerCase().includes(q);
       return batchMatch && textMatch;
     });
   }, [ranked, search, batchFilter]);
@@ -132,14 +132,14 @@ export default function TeacherTestResultsPage({
 
   const mostMissedQuestions = useMemo(() => {
     if (!test || submissions.length === 0) return [];
-    return test.questions
+    return (test.questions || [])
       .filter((q) => isQuestionKeyed(q))
       .map((q, idx) => {
         let wrong = 0;
         let skipped = 0;
         submissions.forEach((s) => {
           const ans = s.answers?.[q.id];
-          if (!ans || !ans.trim()) skipped++;
+          if (!hasValidAnswerForQuestion(q, ans)) skipped++;
           else if (!isAnswerCorrect(q, ans)) wrong++;
         });
         const missed = wrong + skipped;

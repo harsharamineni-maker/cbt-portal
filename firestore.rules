@@ -22,19 +22,35 @@ service cloud.firestore {
       );
     }
 
+    function testIsUnlocked(testDoc) {
+      return testDoc.data.status == 'published'
+        && (
+          testDoc.data.scheduleMode != 'scheduled'
+          || testDoc.data.scheduledStart == null
+          || request.time >= testDoc.data.scheduledStart
+        );
+    }
+
+    function testAcceptsSubmissions(testDoc) {
+      return testDoc.data.status == 'published'
+        && (
+          testDoc.data.scheduleMode != 'scheduled'
+          || testDoc.data.scheduledEnd == null
+          || request.time <= testDoc.data.scheduledEnd + duration.value(3, 'm')
+        );
+    }
+
     // Teacher whitelist & quota licensing collection
     match /approved_teachers/{teacherEmail} {
-      // Teacher can read ONLY their own license doc; Super Admin can list/read all
       allow read: if isSuperAdmin() || (
         request.auth != null
         && request.auth.token.email is string
         && request.auth.token.email.lower() == teacherEmail
       );
 
-      // Only Super Admin can create or delete approved teachers
       allow create, delete: if isSuperAdmin();
 
-      // Super Admin can edit any field; approved teacher may ONLY increment their own pdfsParsed by +1
+      // Approved teacher may ONLY increment their own pdfsParsed by +1
       allow update: if isSuperAdmin() || (
         request.auth != null
         && request.auth.token.email is string
@@ -44,7 +60,7 @@ service cloud.firestore {
       );
     }
 
-    // Teacher Institute Branding — only the owning teacher (or Super Admin) can read/write
+    // Teacher Institute Branding
     match /institutes/{teacherUid} {
       allow read: if isSuperAdmin() || (request.auth != null && request.auth.uid == teacherUid);
       allow create, update: if isSuperAdmin() || (
@@ -57,9 +73,14 @@ service cloud.firestore {
       allow delete: if isSuperAdmin() || (request.auth != null && request.auth.uid == teacherUid);
     }
 
-    // Tests collection — single doc per test containing all questions
+    // Fast public Join Code lookup (`joinCodes/{CODE}` -> `{ testId, status }`)
+    match /joinCodes/{code} {
+      allow read: if true;
+      allow create, update, delete: if isApprovedTeacher();
+    }
+
+    // Tests collection — lightweight lobby metadata (safe to read before scheduledStart)
     match /tests/{testId} {
-      // Students can read published tests; owning teacher / Super Admin can read all their tests
       allow read: if resource.data.status == 'published'
         || isSuperAdmin()
         || (request.auth != null && resource.data.teacherUid == request.auth.uid);
@@ -70,24 +91,23 @@ service cloud.firestore {
         && request.resource.data.teacherUid == request.auth.uid
         && request.resource.data.title is string
         && request.resource.data.joinCode is string
-        && request.resource.data.joinCode.size() == 6
-        && request.resource.data.questions is list;
+        && request.resource.data.joinCode.size() == 6;
 
-      // Only the owning approved teacher (or Super Admin) can modify or delete their test
       allow update, delete: if isSuperAdmin() || (
         request.auth != null
         && resource.data.teacherUid == request.auth.uid
         && isApprovedTeacher()
       );
 
-      // Chunked image/diagram assets (WebP/JPEG data URLs for Firestore 1 MiB safety)
-      match /assets/{chunkId} {
-        allow read: if get(/databases/$(database)/documents/tests/$(testId)).data.status == 'published'
-          || isSuperAdmin()
+      // Server-locked question paper content (`tests/{testId}/paper/content`)
+      match /paper/{docId} {
+        allow read: if isSuperAdmin()
           || (
             request.auth != null
             && get(/databases/$(database)/documents/tests/$(testId)).data.teacherUid == request.auth.uid
-          );
+          )
+          || testIsUnlocked(get(/databases/$(database)/documents/tests/$(testId)));
+
         allow create, update, delete: if isSuperAdmin() || (
           request.auth != null
           && get(/databases/$(database)/documents/tests/$(testId)).data.teacherUid == request.auth.uid
@@ -95,7 +115,23 @@ service cloud.firestore {
         );
       }
 
-      // Submissions subcollection — one write per student on submit (public, no student login required)
+      // Chunked image/diagram assets — same time-lock as paper/content
+      match /assets/{chunkId} {
+        allow read: if isSuperAdmin()
+          || (
+            request.auth != null
+            && get(/databases/$(database)/documents/tests/$(testId)).data.teacherUid == request.auth.uid
+          )
+          || testIsUnlocked(get(/databases/$(database)/documents/tests/$(testId)));
+
+        allow create, update, delete: if isSuperAdmin() || (
+          request.auth != null
+          && get(/databases/$(database)/documents/tests/$(testId)).data.teacherUid == request.auth.uid
+          && isApprovedTeacher()
+        );
+      }
+
+      // Submissions subcollection — 3-minute grace buffer past scheduledEnd for stampede-safe auto-submit
       match /submissions/{submissionId} {
         allow get: if true;
         allow list: if isSuperAdmin() || (
@@ -103,8 +139,7 @@ service cloud.firestore {
           && get(/databases/$(database)/documents/tests/$(testId)).data.teacherUid == request.auth.uid
         );
 
-        // Students can create a submission only on published tests (no signup required)
-        allow create: if get(/databases/$(database)/documents/tests/$(testId)).data.status == 'published'
+        allow create: if testAcceptsSubmissions(get(/databases/$(database)/documents/tests/$(testId)))
           && request.resource.data.studentName is string
           && request.resource.data.studentName.size() > 0
           && request.resource.data.rollNumber is string
@@ -112,7 +147,6 @@ service cloud.firestore {
           && request.resource.data.answers is map
           && request.resource.data.score is number;
 
-        // Allow caching aiSummary ONCE without letting anyone tamper with scores/answers
         allow update: if isSuperAdmin() || (
             request.auth != null
             && get(/databases/$(database)/documents/tests/$(testId)).data.teacherUid == request.auth.uid

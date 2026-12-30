@@ -17,7 +17,7 @@ import {
 import { DiagramBox, OptionId, Question } from '@/lib/types';
 import { compressCanvasToDataUrl } from '@/lib/imageCompress';
 import { loadPdfJs } from '@/lib/pdfAutoCrop';
-import { InlineMath } from 'react-katex';
+import { MathText } from '@/components/MathText';
 
 interface DiagramCropModalProps {
   isOpen: boolean;
@@ -387,21 +387,11 @@ export function DiagramCropModal({
                 {targetOption ? `Target: Option (${targetOption})` : 'Question Reference'}
               </p>
               <div className="bg-white border border-[#E5DFD3] rounded-xl p-3 text-xs text-slate-900 leading-relaxed max-h-36 overflow-y-auto">
-                {question.segments && question.segments.length > 0 ? (
-                  question.segments.map((seg, i) =>
-                    seg.type === 'math' ? (
-                      <InlineMath key={i} math={seg.content} />
-                    ) : (
-                      <span key={i} style={{ whiteSpace: 'pre-wrap' }}>
-                        {seg.content}
-                      </span>
-                    )
-                  )
-                ) : question.isLatex && question.questionText ? (
-                  <InlineMath math={question.questionText} />
-                ) : (
-                  <span style={{ whiteSpace: 'pre-wrap' }}>{question.questionText}</span>
-                )}
+                <MathText
+                  text={question.questionText}
+                  isLatex={question.isLatex}
+                  segments={question.segments}
+                />
               </div>
             </div>
 

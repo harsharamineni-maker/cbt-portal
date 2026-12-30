@@ -18,15 +18,18 @@ import UploadPage from '@/components/UploadPage';
 import { DiagramCropModal } from '@/components/DiagramCropModal';
 import { BulkAnswerKeyModal } from '@/components/BulkAnswerKeyModal';
 import { TeacherAccessGate } from '@/components/institutional/TeacherAccessGate';
+import { Timestamp } from 'firebase/firestore';
 import {
   ExamPreset,
   InstituteProfile,
   MarkingScheme,
   OptionId,
   Question,
+  ScheduleMode,
   Subject,
 } from '@/lib/types';
-import { InlineMath } from 'react-katex';
+import { formatTimeShort } from '@/lib/serverTime';
+import { MathText } from '@/components/MathText';
 import {
   ArrowLeft,
   ArrowRight,
@@ -71,6 +74,18 @@ export default function AdminCreateTestPage() {
     unattempted: 0,
   });
   const [instructions, setInstructions] = useState(EXAM_PRESETS.JEE_MAIN.defaultInstructions);
+
+  // Step 1: Scheduling Mode
+  const [scheduleMode, setScheduleMode] = useState<ScheduleMode>('flexible');
+  const [examDate, setExamDate] = useState(() => {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  });
+  const [startTime, setStartTime] = useState('09:00');
+  const [endTime, setEndTime] = useState('12:00');
 
   // Step 2 & 3: Questions + source PDF File in memory for cropping
   const [questions, setQuestions] = useState<Question[]>([]);
@@ -252,10 +267,28 @@ export default function AdminCreateTestPage() {
     setQuestions(updated);
   };
 
+  const scheduledRange = useMemo(() => {
+    if (scheduleMode !== 'scheduled' || !examDate || !startTime || !endTime) {
+      return { start: null, end: null, minutes: 0, valid: false };
+    }
+    const start = new Date(`${examDate}T${startTime}:00`);
+    const end = new Date(`${examDate}T${endTime}:00`);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
+      return { start: null, end: null, minutes: 0, valid: false };
+    }
+    const minutes = Math.round((end.getTime() - start.getTime()) / 60000);
+    return { start, end, minutes, valid: minutes >= 5 };
+  }, [scheduleMode, examDate, startTime, endTime]);
+
   const handleSaveTest = async (status: 'draft' | 'published') => {
     if (!user) return;
     if (!title.trim()) {
       setError('Please enter a test title.');
+      return;
+    }
+    if (scheduleMode === 'scheduled' && (!scheduledRange.valid || !scheduledRange.start || !scheduledRange.end)) {
+      setError('Invalid exam schedule: end time must be at least 5 minutes after start time.');
+      setStep(1);
       return;
     }
     if (questions.length === 0) {
@@ -273,24 +306,48 @@ export default function AdminCreateTestPage() {
     setError('');
     try {
       const joinCode = await generateUniqueJoinCode();
+      const effectiveDuration =
+        scheduleMode === 'scheduled' ? scheduledRange.minutes : Math.max(5, durationMinutes);
+
       await createTest({
         teacherUid: user.uid,
         instituteName: institute?.name || 'Coaching Institute',
         instituteLogo: institute?.logoDataUrl || null,
-        primaryColor: institute?.primaryColor || '#4f46e5',
+        primaryColor: institute?.primaryColor || '#0F1D3A',
         joinCode,
         title: title.trim(),
         examPreset,
-        durationMinutes: Math.max(5, durationMinutes),
+        durationMinutes: effectiveDuration,
         markingScheme,
         status,
         instructions: instructions.trim(),
         questions,
+        scheduleMode,
+        scheduledStart:
+          scheduleMode === 'scheduled' && scheduledRange.start
+            ? Timestamp.fromDate(scheduledRange.start)
+            : null,
+        scheduledEnd:
+          scheduleMode === 'scheduled' && scheduledRange.end
+            ? Timestamp.fromDate(scheduledRange.end)
+            : null,
         createdAt: Date.now(),
       });
       router.push('/admin');
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to save test to Firestore.');
+      console.error('Publish failed:', err);
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      const rawMsg = err instanceof Error ? err.message : String(err || 'Failed to save test.');
+      if (code === 'permission-denied' || rawMsg.toLowerCase().includes('permission-denied') || rawMsg.toLowerCase().includes('insufficient permissions')) {
+        setError(
+          'Firebase rejected the write — check that your Firestore Rules are published and your email is approved.'
+        );
+      } else {
+        setError(rawMsg || 'Failed to save test to Firestore.');
+      }
     } finally {
       setSaving(false);
     }
@@ -518,6 +575,148 @@ export default function AdminCreateTestPage() {
               </div>
             </div>
 
+            {/* Exam Window Mode Toggle: Flexible vs Strict Scheduled Slot */}
+            <div className="rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] p-4 md:p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold text-[#0F1D3A]">
+                    Exam Timing Mode
+                  </p>
+                  <p className="text-[11px] text-[#525B70]">
+                    Choose open access anytime or a server-locked Sunday exam slot.
+                  </p>
+                </div>
+                <div className="inline-flex rounded-lg border border-[#E5DFD3] p-0.5 bg-[#F3EFE6] text-xs font-semibold shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setScheduleMode('flexible')}
+                    className={`px-3.5 py-1.5 rounded-md transition-colors cursor-pointer ${
+                      scheduleMode === 'flexible'
+                        ? 'bg-[#0F1D3A] text-white'
+                        : 'text-[#525B70] hover:text-[#0F1D3A]'
+                    }`}
+                  >
+                    Flexible (Anytime)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setScheduleMode('scheduled');
+                      const s = new Date(`${examDate}T${startTime}:00`);
+                      const e = new Date(`${examDate}T${endTime}:00`);
+                      if (e.getTime() > s.getTime()) {
+                        setDurationMinutes(Math.round((e.getTime() - s.getTime()) / 60000));
+                      }
+                    }}
+                    className={`px-3.5 py-1.5 rounded-md transition-colors cursor-pointer ${
+                      scheduleMode === 'scheduled'
+                        ? 'bg-[#0F1D3A] text-white'
+                        : 'text-[#525B70] hover:text-[#0F1D3A]'
+                    }`}
+                  >
+                    Strict Scheduled Slot
+                  </button>
+                </div>
+              </div>
+
+              {scheduleMode === 'scheduled' && (
+                <div className="pt-3 border-t border-[#E5DFD3] space-y-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#525B70]">
+                      Presets:
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStartTime('09:00');
+                        setEndTime('12:00');
+                        setDurationMinutes(180);
+                      }}
+                      className="text-[11px] font-semibold px-3 py-1 rounded-full bg-white border border-[#E5DFD3] hover:border-[#0F1D3A] text-[#0F1D3A] cursor-pointer"
+                    >
+                      9:00 AM – 12:00 PM (Shift 1)
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStartTime('15:00');
+                        setEndTime('18:00');
+                        setDurationMinutes(180);
+                      }}
+                      className="text-[11px] font-semibold px-3 py-1 rounded-full bg-white border border-[#E5DFD3] hover:border-[#0F1D3A] text-[#0F1D3A] cursor-pointer"
+                    >
+                      3:00 PM – 6:00 PM (Shift 2)
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block font-mono text-[10px] font-semibold uppercase text-[#525B70] mb-1">
+                        Exam Date
+                      </label>
+                      <input
+                        type="date"
+                        value={examDate}
+                        onChange={(e) => setExamDate(e.target.value)}
+                        className="w-full bg-white border border-[#E5DFD3] focus:border-[#0F1D3A] rounded-lg px-3 py-2 text-sm font-mono text-[#0F1D3A]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-mono text-[10px] font-semibold uppercase text-[#525B70] mb-1">
+                        Start Time
+                      </label>
+                      <input
+                        type="time"
+                        value={startTime}
+                        onChange={(e) => {
+                          setStartTime(e.target.value);
+                          const s = new Date(`${examDate}T${e.target.value}:00`);
+                          const end = new Date(`${examDate}T${endTime}:00`);
+                          if (end.getTime() > s.getTime()) {
+                            setDurationMinutes(Math.round((end.getTime() - s.getTime()) / 60000));
+                          }
+                        }}
+                        className="w-full bg-white border border-[#E5DFD3] focus:border-[#0F1D3A] rounded-lg px-3 py-2 text-sm font-mono text-[#0F1D3A]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-mono text-[10px] font-semibold uppercase text-[#525B70] mb-1">
+                        End Time
+                      </label>
+                      <input
+                        type="time"
+                        value={endTime}
+                        onChange={(e) => {
+                          setEndTime(e.target.value);
+                          const s = new Date(`${examDate}T${startTime}:00`);
+                          const end = new Date(`${examDate}T${e.target.value}:00`);
+                          if (end.getTime() > s.getTime()) {
+                            setDurationMinutes(Math.round((end.getTime() - s.getTime()) / 60000));
+                          }
+                        }}
+                        className="w-full bg-white border border-[#E5DFD3] focus:border-[#0F1D3A] rounded-lg px-3 py-2 text-sm font-mono text-[#0F1D3A]"
+                      />
+                    </div>
+                  </div>
+
+                  {scheduledRange.valid && scheduledRange.start && scheduledRange.end ? (
+                    <div className="bg-[#FBF6EA] border border-[#C89D46]/50 rounded-lg px-3.5 py-2.5 text-xs text-[#0F1D3A]">
+                      Questions stay server-locked until{' '}
+                      <strong>{formatTimeShort(scheduledRange.start.getTime())}</strong>. Late
+                      joiners receive remaining time until{' '}
+                      <strong>{formatTimeShort(scheduledRange.end.getTime())}</strong> (
+                      <span className="font-mono font-semibold">{scheduledRange.minutes} min</span>{' '}
+                      slot).
+                    </div>
+                  ) : (
+                    <p className="text-xs font-medium text-[#BE123C]">
+                      End time must be at least 5 minutes after start time.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+
             <div>
               <label className="block font-mono text-[10px] font-semibold uppercase tracking-[0.14em] text-[#525B70] mb-1.5">
                 Student Instructions
@@ -536,6 +735,10 @@ export default function AdminCreateTestPage() {
                 onClick={() => {
                   if (!title.trim()) {
                     setError('Please enter a test title.');
+                    return;
+                  }
+                  if (scheduleMode === 'scheduled' && !scheduledRange.valid) {
+                    setError('Please choose a valid scheduled start and end time.');
                     return;
                   }
                   setError('');
@@ -829,7 +1032,7 @@ export default function AdminCreateTestPage() {
                           </label>
                         </div>
                         <textarea
-                          rows={2}
+                          rows={5}
                           value={
                             q.segments && q.segments.length > 0 && !q.questionText
                               ? q.segments
@@ -843,7 +1046,7 @@ export default function AdminCreateTestPage() {
                               segments: null,
                             })
                           }
-                          className="w-full bg-[#FAF8F4] focus:bg-white border border-[#E5DFD3] rounded-lg px-3 py-2 text-sm text-[#0F1D3A] font-mono focus:outline-none focus:border-[#0F1D3A]"
+                          className="w-full min-h-[130px] bg-[#FAF8F4] focus:bg-white border border-[#E5DFD3] rounded-lg px-3 py-2 text-sm text-[#0F1D3A] font-mono leading-relaxed focus:outline-none focus:border-[#0F1D3A]"
                         />
                       </div>
 
@@ -851,23 +1054,15 @@ export default function AdminCreateTestPage() {
                         <p className="text-[11px] font-bold uppercase text-[#525B70] mb-1">
                           Live Preview
                         </p>
-                        <div className="border border-[#E5DFD3] bg-white rounded-lg p-3 text-sm text-slate-900 min-h-[68px] overflow-x-auto">
-                          {q.segments && q.segments.length > 0 ? (
-                            q.segments.map((seg, i) =>
-                              seg.type === 'math' ? (
-                                <InlineMath key={i} math={seg.content} />
-                              ) : (
-                                <span key={i} style={{ whiteSpace: 'pre-wrap' }}>
-                                  {seg.content}
-                                </span>
-                              )
-                            )
-                          ) : q.isLatex && q.questionText ? (
-                            <InlineMath math={q.questionText} />
+                        <div className="border border-[#E5DFD3] bg-white rounded-lg p-3 text-sm text-slate-900 min-h-[130px] overflow-x-auto">
+                          {q.questionText || (q.segments && q.segments.length > 0) ? (
+                            <MathText
+                              text={q.questionText}
+                              isLatex={q.isLatex}
+                              segments={q.segments}
+                            />
                           ) : (
-                            <span style={{ whiteSpace: 'pre-wrap' }}>
-                              {q.questionText || 'Empty question'}
-                            </span>
+                            <span className="text-slate-400 italic">Empty question</span>
                           )}
                         </div>
                       </div>
@@ -1044,7 +1239,15 @@ export default function AdminCreateTestPage() {
             </div>
 
             {/* Sticky White Bottom Action Bar */}
-            <div className="fixed bottom-0 left-0 right-0 z-30 bg-white/95 backdrop-blur-md border-t border-[#E5DFD3] shadow-[0_-4px_20px_rgba(15,29,58,0.06)]">
+            <div className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-[#E5DFD3] shadow-[0_-4px_20px_rgba(15,29,58,0.06)]">
+              {error && (
+                <div className="bg-rose-50 border-b border-rose-200 px-4 md:px-6 py-2">
+                  <div className="max-w-5xl mx-auto flex items-center gap-2 text-xs font-medium text-[#BE123C]">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span className="break-words">{error}</span>
+                  </div>
+                </div>
+              )}
               <div className="max-w-5xl mx-auto px-4 md:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-3 text-xs font-mono tabular-nums text-[#334155]">
                   <span>

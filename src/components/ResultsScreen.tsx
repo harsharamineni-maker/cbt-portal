@@ -17,6 +17,7 @@ import {
   getExpectedAnswerDisplay,
   getQuestionType,
   getWrongPenalty,
+  hasValidAnswerForQuestion,
   isAnswerCorrect,
   isQuestionKeyed,
 } from '@/lib/scoring';
@@ -432,9 +433,9 @@ export default function ResultsScreen({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E5DFD3]">
-                {questions.map((q, idx) => {
-                  const ans = userAnswers[q.id];
-                  const hasAns = typeof ans === 'string' && ans.trim().length > 0;
+                {(questions || []).map((q, idx) => {
+                  const ans = userAnswers?.[q.id];
+                  const hasAns = hasValidAnswerForQuestion(q, ans);
                   const isPending = !isQuestionKeyed(q);
                   const isCorrect = !isPending && isAnswerCorrect(q, ans);
                   const expected = getExpectedAnswerDisplay(q);
