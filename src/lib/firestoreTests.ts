@@ -11,6 +11,7 @@ import {
 } from 'firebase/firestore';
 import { getFirebaseDb } from './firebase';
 import { stripUndefined } from './firestoreUtils';
+import { isRenderableImageUrl, normalizeQuestionForRender } from './normalizeQuestion';
 import { OptionId, Question, ScheduleMode, TestDocument } from './types';
 import { timestampToMillis } from './serverTime';
 
@@ -80,30 +81,60 @@ export function rehydrateQuestionsWithAssets(
   questions: Question[],
   assetMap: Record<string, string>
 ): Question[] {
-  if (!assetMap || Object.keys(assetMap).length === 0) return questions;
+  const map = assetMap && typeof assetMap === 'object' ? assetMap : {};
+  const missingRefs: string[] = [];
 
-  return questions.map((q) => {
-    let imageUrl = q.imageUrl;
-    if (imageUrl && imageUrl.startsWith(ASSET_PREFIX) && assetMap[imageUrl]) {
-      imageUrl = assetMap[imageUrl];
+  return (questions || []).map((rawQ) => {
+    const q = rawQ || ({} as Question);
+
+    let imageUrl: string | null = q.imageUrl ?? null;
+    if (typeof imageUrl === 'string' && imageUrl.startsWith(ASSET_PREFIX)) {
+      const resolved = map[imageUrl];
+      if (resolved && isRenderableImageUrl(resolved)) {
+        imageUrl = resolved;
+      } else {
+        missingRefs.push(`${q.id}:stem(${imageUrl})`);
+        imageUrl = null;
+      }
+    } else if (!isRenderableImageUrl(imageUrl)) {
+      imageUrl = null;
     }
 
-    let optionImages = q.optionImages;
-    if (optionImages) {
+    let optionImages: Partial<Record<OptionId, string>> | undefined = undefined;
+    if (q.optionImages && typeof q.optionImages === 'object') {
       const hydratedOpts: Partial<Record<OptionId, string>> = {};
       for (const optId of OPTION_IDS) {
-        const val = optionImages[optId];
-        if (!val) continue;
-        hydratedOpts[optId] = val.startsWith(ASSET_PREFIX) ? assetMap[val] || val : val;
+        const val = (q.optionImages as Record<string, unknown>)[optId];
+        if (typeof val !== 'string' || !val.trim()) continue;
+        if (val.startsWith(ASSET_PREFIX)) {
+          const resolved = map[val];
+          if (resolved && isRenderableImageUrl(resolved)) {
+            hydratedOpts[optId] = resolved;
+          } else {
+            missingRefs.push(`${q.id}:opt_${optId}(${val})`);
+          }
+        } else if (isRenderableImageUrl(val)) {
+          hydratedOpts[optId] = val.trim();
+        }
       }
-      optionImages = Object.keys(hydratedOpts).length > 0 ? hydratedOpts : undefined;
+      if (Object.keys(hydratedOpts).length > 0) {
+        optionImages = hydratedOpts;
+      }
     }
 
-    return {
+    return normalizeQuestionForRender({
       ...q,
       imageUrl,
       optionImages,
-    };
+    });
+  }).map((q, idx, arr) => {
+    if (idx === arr.length - 1 && missingRefs.length > 0) {
+      console.warn(
+        `[firestoreTests] Stripped ${missingRefs.length} unhydrated asset reference(s):`,
+        missingRefs.slice(0, 10)
+      );
+    }
+    return q;
   });
 }
 
@@ -335,10 +366,23 @@ export async function loadTestLobby(testId: string): Promise<TestDocument | null
  */
 export async function loadTestQuestions(testId: string): Promise<Question[]> {
   const db = getFirebaseDb();
-  const [paperSnap, assetsSnap] = await Promise.all([
+  const [paperSnap, assetsResult] = await Promise.all([
     getDoc(doc(db, 'tests', testId, 'paper', 'content')),
-    getDocs(collection(db, 'tests', testId, 'assets')).catch(() => null),
+    getDocs(collection(db, 'tests', testId, 'assets'))
+      .then((snap) => ({ snap, error: null as unknown }))
+      .catch((error: unknown) => ({ snap: null, error })),
   ]);
+
+  if (assetsResult.error) {
+    const err = assetsResult.error as { code?: string; message?: string };
+    console.error(
+      `[firestoreTests] Failed to load assets subcollection for test "${testId}"` +
+        (err?.code === 'permission-denied'
+          ? ' — Firestore Rules denied read access to tests/{testId}/assets.'
+          : '.'),
+      assetsResult.error
+    );
+  }
 
   let rawQuestions: Question[] = [];
 
@@ -354,8 +398,8 @@ export async function loadTestQuestions(testId: string): Promise<Question[]> {
   }
 
   const assetMap: Record<string, string> = {};
-  if (assetsSnap && !assetsSnap.empty) {
-    assetsSnap.docs.forEach((d) => {
+  if (assetsResult.snap && !assetsResult.snap.empty) {
+    assetsResult.snap.docs.forEach((d) => {
       const chunkData = d.data() as { items?: Record<string, string> };
       if (chunkData?.items && typeof chunkData.items === 'object') {
         Object.assign(assetMap, chunkData.items);

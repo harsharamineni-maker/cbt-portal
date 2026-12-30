@@ -12,6 +12,7 @@ import {
 import { EXAM_PRESETS, PRESET_LIST } from '@/lib/presets';
 import { applyAnswerKeyToQuestions } from '@/lib/answerKeyParser';
 import { getQuestionType, isQuestionKeyed } from '@/lib/scoring';
+import { OPTION_IDS, isRenderableImageUrl, normalizeQuestionForRender } from '@/lib/normalizeQuestion';
 import { extractAssetsFromQuestions } from '@/lib/firestoreTests';
 import { mockQuestions } from '@/lib/data';
 import UploadPage from '@/components/UploadPage';
@@ -200,29 +201,31 @@ export default function AdminCreateTestPage() {
 
   const updateOptionText = (qId: string, optId: string, text: string) => {
     setQuestions((prev) =>
-      prev.map((q) =>
-        q.id === qId && q.options
-          ? {
-              ...q,
-              options: q.options.map((o) => (o.id === optId ? { ...o, text } : o)),
-            }
-          : q
-      )
+      prev.map((q) => {
+        if (q.id !== qId) return q;
+        const norm = normalizeQuestionForRender(q);
+        const nextOptions = OPTION_IDS.map((id) => ({
+          id,
+          text: id === optId ? text : norm.optionsMap[id] || '',
+          isLatex: norm.optionsLatexMap[id] || false,
+        }));
+        return { ...q, options: nextOptions };
+      })
     );
   };
 
   const toggleOptionLatex = (qId: string, optId: string) => {
     setQuestions((prev) =>
-      prev.map((q) =>
-        q.id === qId && q.options
-          ? {
-              ...q,
-              options: q.options.map((o) =>
-                o.id === optId ? { ...o, isLatex: !o.isLatex } : o
-              ),
-            }
-          : q
-      )
+      prev.map((q) => {
+        if (q.id !== qId) return q;
+        const norm = normalizeQuestionForRender(q);
+        const nextOptions = OPTION_IDS.map((id) => ({
+          id,
+          text: norm.optionsMap[id] || '',
+          isLatex: id === optId ? !norm.optionsLatexMap[id] : Boolean(norm.optionsLatexMap[id]),
+        }));
+        return { ...q, options: nextOptions };
+      })
     );
   };
 
@@ -1069,9 +1072,9 @@ export default function AdminCreateTestPage() {
                     </div>
 
                     {/* Diagram preview or hint */}
-                    {(q.imageUrl || (q.hasImage && q.imageDescription)) && (
+                    {(isRenderableImageUrl(q.imageUrl) || (q.hasImage && q.imageDescription)) && (
                       <div className="flex flex-wrap items-center gap-4 bg-[#FAF8F4] border border-[#E5DFD3] rounded-lg p-3">
-                        {q.imageUrl ? (
+                        {isRenderableImageUrl(q.imageUrl) ? (
                           // eslint-disable-next-line @next/next/no-img-element
                           <img
                             src={q.imageUrl}
@@ -1137,90 +1140,94 @@ export default function AdminCreateTestPage() {
                       </div>
                     ) : (
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      {(q.options || []).map((opt) => {
-                        const isCorrect = q.correctOption === opt.id;
-                        const optId = opt.id as OptionId;
-                        const optImg = q.optionImages?.[optId];
-                        return (
-                          <div
-                            key={opt.id}
-                            className={`flex flex-col gap-2 p-2.5 rounded-lg border transition-colors ${
-                              isCorrect
-                                ? 'border-emerald-300 bg-emerald-50/70'
-                                : 'border-[#E5DFD3] bg-[#FAF8F4]'
-                            }`}
-                          >
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  updateQuestion(q.id, {
-                                    correctOption: optId,
-                                    correctAnswer: null,
-                                    needsAnswerKey: false,
-                                  })
-                                }
-                                className={`w-7 h-7 rounded-full text-xs font-black shrink-0 transition-colors cursor-pointer ${
-                                  isCorrect
-                                    ? 'bg-[#15803D] text-white'
-                                    : 'bg-white border border-[#E5DFD3] text-[#525B70] hover:border-[#15803D]'
-                                }`}
-                                title={`Mark option ${opt.id} as correct`}
-                              >
-                                {opt.id}
-                              </button>
-                              <input
-                                type="text"
-                                value={opt.text}
-                                onChange={(e) => updateOptionText(q.id, opt.id, e.target.value)}
-                                placeholder={optImg ? '(Visual option image)' : `Option ${opt.id} text`}
-                                className="flex-1 bg-white border border-[#E5DFD3] rounded-lg px-2.5 py-1 text-xs text-[#0F1D3A] placeholder:text-[#525B70]/50 min-w-0 focus:outline-none focus:border-[#0F1D3A]"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => toggleOptionLatex(q.id, opt.id)}
-                                className={`text-[10px] font-bold px-1.5 py-1 rounded border shrink-0 cursor-pointer ${
-                                  opt.isLatex
-                                    ? 'bg-[#0F1D3A] text-[#E6C77A] border-[#0F1D3A]'
-                                    : 'bg-white text-[#525B70] border-[#E5DFD3] hover:text-[#0F1D3A]'
-                                }`}
-                                title="Toggle LaTeX rendering for this option"
-                              >
-                                fx
-                              </button>
-                              <button
-                                type="button"
-                                disabled={!sourcePdfFile}
-                                onClick={() => {
-                                  setCropTargetOption(optId);
-                                  setCropQuestion(q);
-                                }}
-                                className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded border border-[#C89D46]/50 bg-[#FBF6EA] text-[#8F6B24] hover:bg-[#f4e9cc] disabled:opacity-35 shrink-0 cursor-pointer"
-                                title={
-                                  sourcePdfFile
-                                    ? optImg
-                                      ? `Adjust crop for Option ${opt.id}`
-                                      : `Crop structure for Option ${opt.id}`
-                                    : 'Upload a PDF to crop options'
-                                }
-                              >
-                                <Crop className="w-3 h-3" />
-                                {optImg ? 'Adjust' : 'Crop'}
-                              </button>
-                            </div>
-                            {optImg && (
-                              <div className="pl-9">
-                                {/* eslint-disable-next-line @next/next/no-img-element */}
-                                <img
-                                  src={optImg}
-                                  alt={`Option ${opt.id} structure`}
-                                  className="max-h-28 w-auto object-contain bg-white border border-slate-200 rounded p-1"
+                      {(() => {
+                        const normQ = normalizeQuestionForRender(q);
+                        return OPTION_IDS.map((optId) => {
+                          const isCorrect = q.correctOption === optId;
+                          const optText = normQ.optionsMap[optId] || '';
+                          const optIsLatex = normQ.optionsLatexMap[optId];
+                          const optImg = normQ.optionImages[optId];
+                          return (
+                            <div
+                              key={optId}
+                              className={`flex flex-col gap-2 p-2.5 rounded-lg border transition-colors ${
+                                isCorrect
+                                  ? 'border-emerald-300 bg-emerald-50/70'
+                                  : 'border-[#E5DFD3] bg-[#FAF8F4]'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateQuestion(q.id, {
+                                      correctOption: optId,
+                                      correctAnswer: null,
+                                      needsAnswerKey: false,
+                                    })
+                                  }
+                                  className={`w-7 h-7 rounded-full text-xs font-black shrink-0 transition-colors cursor-pointer ${
+                                    isCorrect
+                                      ? 'bg-[#15803D] text-white'
+                                      : 'bg-white border border-[#E5DFD3] text-[#525B70] hover:border-[#15803D]'
+                                  }`}
+                                  title={`Mark option ${optId} as correct`}
+                                >
+                                  {optId}
+                                </button>
+                                <input
+                                  type="text"
+                                  value={optText}
+                                  onChange={(e) => updateOptionText(q.id, optId, e.target.value)}
+                                  placeholder={optImg ? '(Visual option image)' : `Option ${optId} text`}
+                                  className="flex-1 bg-white border border-[#E5DFD3] rounded-lg px-2.5 py-1 text-xs text-[#0F1D3A] placeholder:text-[#525B70]/50 min-w-0 focus:outline-none focus:border-[#0F1D3A]"
                                 />
+                                <button
+                                  type="button"
+                                  onClick={() => toggleOptionLatex(q.id, optId)}
+                                  className={`text-[10px] font-bold px-1.5 py-1 rounded border shrink-0 cursor-pointer ${
+                                    optIsLatex
+                                      ? 'bg-[#0F1D3A] text-[#E6C77A] border-[#0F1D3A]'
+                                      : 'bg-white text-[#525B70] border-[#E5DFD3] hover:text-[#0F1D3A]'
+                                  }`}
+                                  title="Toggle LaTeX rendering for this option"
+                                >
+                                  fx
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={!sourcePdfFile}
+                                  onClick={() => {
+                                    setCropTargetOption(optId);
+                                    setCropQuestion(q);
+                                  }}
+                                  className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-1 rounded border border-[#C89D46]/50 bg-[#FBF6EA] text-[#8F6B24] hover:bg-[#f4e9cc] disabled:opacity-35 shrink-0 cursor-pointer"
+                                  title={
+                                    sourcePdfFile
+                                      ? optImg
+                                        ? `Adjust crop for Option ${optId}`
+                                        : `Crop structure for Option ${optId}`
+                                      : 'Upload a PDF to crop options'
+                                  }
+                                >
+                                  <Crop className="w-3 h-3" />
+                                  {optImg ? 'Adjust' : 'Crop'}
+                                </button>
                               </div>
-                            )}
-                          </div>
-                        );
-                      })}
+                              {optImg && (
+                                <div className="pl-9">
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src={optImg}
+                                    alt={`Option ${optId} structure`}
+                                    className="max-h-28 w-auto object-contain bg-white border border-slate-200 rounded p-1"
+                                  />
+                                </div>
+                              )}
+                            </div>
+                          );
+                        });
+                      })()}
                     </div>
                     )}
                   </div>

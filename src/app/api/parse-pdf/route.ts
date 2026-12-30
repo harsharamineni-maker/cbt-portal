@@ -10,6 +10,7 @@ import {
   stripLeadingOptionPrefix,
   stripLeadingQuestionNumber,
 } from '@/lib/mathText';
+import { OPTION_IDS, normalizeOptionsAnyShape } from '@/lib/normalizeQuestion';
 import {
   incrementTeacherPdfCount,
   verifyApprovedTeacher,
@@ -67,7 +68,9 @@ CRITICAL RULES:
          "C": { "imageIndex": 1, "page": 1, "box_2d": [ymin, xmin, ymax, xmax] },
          "D": { "imageIndex": 1, "page": 1, "box_2d": [ymin, xmin, ymax, xmax] }
        }
-     * Do NOT try to approximate benzene rings or chemical structures in plain text or ASCII! Keep that option's "text" as "" (or only minimal accompanying reagent/label text).
+     * ALWAYS populate readable option text ("options.A".."D") whenever ANY text, label, number, reagent, or formula is printed for that option.
+     * ONLY leave an option's "text" as "" when BOTH: (a) it is a pure drawn structure with zero text/formulas AND (b) you genuinely return a valid "optionDiagramBoxes[opt]" entry for it.
+     * Do NOT try to approximate benzene rings or chemical structures in ASCII.
      * Never include the option letter "(A)" or neighboring option figures inside a box when avoidable.
      * If all options are normal text/LaTeX formulas, set "optionDiagramBoxes": null.
 4. SECTION: Capture section header if printed ("Section A", "Section B").
@@ -355,20 +358,15 @@ function normalizeQuestion(
   const optionDiagramBoxes = normalizeOptionBoxes(raw.optionDiagramBoxes, defaultPage, pageNumbers);
 
   const rawType = typeof raw.questionType === 'string' ? raw.questionType.trim().toUpperCase() : '';
-  const rawOptionsArray = Array.isArray(raw.options) ? raw.options : null;
-  const nonEmptyOptionCount = rawOptionsArray
-    ? rawOptionsArray.filter((o) => {
-        const obj = o as Record<string, unknown>;
-        return typeof obj?.text === 'string' ? obj.text.trim().length > 0 : Boolean(obj?.text);
-      }).length
-    : 0;
+  const optionsBundle = normalizeOptionsAnyShape(raw.options);
   const hasOptionBoxes = Boolean(optionDiagramBoxes && Object.keys(optionDiagramBoxes).length > 0);
+  const hasAnyOptions = optionsBundle.hasAnyOptionText || optionsBundle.hasAnyEmbeddedImage || hasOptionBoxes;
 
   const questionType: QuestionType =
     rawType === 'NUMERICAL' ||
     rawType === 'INTEGER' ||
     (raw.options === null && !hasOptionBoxes) ||
-    (nonEmptyOptionCount === 0 && !hasOptionBoxes)
+    (!hasAnyOptions)
       ? 'NUMERICAL'
       : 'MCQ';
 
@@ -458,22 +456,22 @@ function normalizeQuestion(
   const correctOption: OptionId | null = hasValidCorrect ? (rawCorrect as OptionId) : null;
   const needsAnswerKey = correctOption === null || Boolean(raw.needsAnswerKey && !hasValidCorrect);
 
-  const defaultIds: OptionId[] = ['A', 'B', 'C', 'D'];
-  const options = defaultIds.map((fallbackId, oi) => {
-    const item = ((rawOptionsArray && rawOptionsArray[oi]) || {}) as Record<string, unknown>;
-    const rawId = typeof item.id === 'string' ? item.id.trim().toUpperCase() : fallbackId;
-    const id = VALID_OPTIONS.has(rawId as OptionId) ? rawId : fallbackId;
-    const rawOptText = stripLeadingOptionPrefix(
-      typeof item.text === 'string' ? item.text : String(item.text ?? '')
-    );
-    const optIsLatex = Boolean(item.isLatex) && !hasNaturalEnglishProse(rawOptText);
+  const options = OPTION_IDS.map((optId) => {
+    const rawOptText = stripLeadingOptionPrefix(optionsBundle.optionsMap[optId] || '');
+    const optIsLatex =
+      Boolean(optionsBundle.optionsLatexMap[optId]) && !hasNaturalEnglishProse(rawOptText);
     const optText = sanitizeLatex(rawOptText, { wrapUnits: optIsLatex });
     return {
-      id,
+      id: optId,
       text: optText,
       isLatex: optIsLatex,
     };
   });
+
+  const embeddedOptImages =
+    Object.keys(optionsBundle.embeddedImages).length > 0
+      ? optionsBundle.embeddedImages
+      : undefined;
 
   return {
     id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `q${index + 1}`,
@@ -495,6 +493,7 @@ function normalizeQuestion(
     segments: segments && segments.length > 0 ? segments : null,
     imageUrl: typeof raw.imageUrl === 'string' && raw.imageUrl.trim() ? raw.imageUrl.trim() : null,
     diagramBox,
+    optionImages: embeddedOptImages,
     optionDiagramBoxes,
     options,
     correctOption,

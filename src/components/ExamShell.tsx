@@ -468,7 +468,7 @@ export function ExamShell({
   }, [questions, questionStatus]);
 
   return (
-    <div className="flex flex-col h-dvh max-h-dvh w-full max-w-full bg-white overflow-hidden relative">
+    <div className="flex flex-col h-dvh max-h-dvh w-full max-w-full bg-white text-slate-900 overflow-hidden relative">
       {/* Freeze Overlay during live extension check / final submission */}
       {(checkingExtension || submitting) && (
         <div className="fixed inset-0 z-50 bg-slate-900/65 backdrop-blur-[1px] flex items-center justify-center p-4">

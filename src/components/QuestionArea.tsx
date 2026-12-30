@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { MarkingScheme, OptionId, Question } from '../lib/types';
-import { getQuestionType, getWrongPenalty } from '../lib/scoring';
+import { getWrongPenalty } from '../lib/scoring';
+import { OPTION_IDS, normalizeQuestionForRender } from '../lib/normalizeQuestion';
 import { NumericKeypad } from './NumericKeypad';
 import { MathOptionText, MathQuestionBody } from './MathContent';
 import { cn } from '../lib/utils';
@@ -27,25 +28,30 @@ export function QuestionArea({
   const [fontScale, setFontScale] = useState(1);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  const qType = getQuestionType(question);
-  const wrongPenalty = getWrongPenalty(question, markingScheme);
-  const qNumLabel = displayQuestionNumber ?? question.questionNumber;
+  const normalized = useMemo(() => normalizeQuestionForRender(question), [question]);
+  const qType = normalized.questionType;
+  const wrongPenalty = getWrongPenalty(normalized, markingScheme);
+  const qNumLabel = displayQuestionNumber ?? normalized.questionNumber;
+
+  const hasStemText =
+    Boolean(normalized.questionText && normalized.questionText.trim().length > 0) ||
+    Boolean(normalized.segments && normalized.segments.length > 0);
 
   const handleScrollBottom = () => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
   };
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 min-w-0 h-full bg-white overflow-hidden">
+    <div className="flex-1 flex flex-col min-h-0 min-w-0 h-full bg-white text-slate-900 overflow-hidden">
       {/* Fixed Question Sub-Header Bar (Authentic NTA style) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 md:px-6 py-2 border-b border-slate-300 bg-white shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 md:px-6 py-2 border-b border-slate-300 bg-white text-slate-900 shrink-0">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <span className="text-sm md:text-base font-bold text-slate-900">
             Question No. {qNumLabel}
           </span>
-          {question.section && (
+          {normalized.section && (
             <span className="text-[11px] font-bold text-slate-600 bg-slate-100 border border-slate-300 px-2 py-0.5 rounded">
-              {question.section}
+              {normalized.section}
             </span>
           )}
         </div>
@@ -106,24 +112,30 @@ export function QuestionArea({
         style={{ fontSize: `${fontScale}rem` }}
       >
         {/* Question Text */}
-        <div className="mb-5 py-2 pb-4 border-b border-slate-200 leading-[2.1] break-words overflow-x-auto thin-scrollbar">
-          <MathQuestionBody question={question} />
+        <div className="mb-5 py-2 pb-4 border-b border-slate-200 bg-white text-slate-900 leading-[2.0] break-words">
+          {hasStemText ? (
+            <MathQuestionBody question={normalized} />
+          ) : (
+            <p className="text-sm text-slate-500 italic">
+              Refer to the figure below and select the correct option.
+            </p>
+          )}
         </div>
 
-        {/* Cropped Diagram Image (preferred) */}
-        {question.imageUrl ? (
+        {/* Cropped Diagram Image (strictly validated; never renders `asset:...`) */}
+        {normalized.imageUrl ? (
           <div className="mb-6">
             <button
               type="button"
-              onClick={() => setZoomImageUrl(question.imageUrl)}
+              onClick={() => setZoomImageUrl(normalized.imageUrl)}
               className="group relative border border-[#e2e8f0] p-2 rounded bg-white hover:border-[#2563eb] transition-colors inline-block cursor-pointer"
               title="Click to enlarge diagram"
             >
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={question.imageUrl}
-                alt={question.imageDescription || 'Question diagram'}
-                className="max-w-full h-auto max-h-72 object-contain"
+                src={normalized.imageUrl}
+                alt={normalized.imageDescription || 'Question diagram'}
+                className="max-w-full h-auto max-h-72 object-contain bg-white"
               />
               <span className="absolute bottom-1.5 right-1.5 inline-flex items-center gap-1 bg-slate-900/75 text-white text-[10px] font-semibold px-1.5 py-0.5 rounded">
                 <ZoomIn className="w-3 h-3" />
@@ -132,9 +144,9 @@ export function QuestionArea({
             </button>
           </div>
         ) : (
-          question.hasImage &&
-          question.imageDescription && (
-            <div className="mb-6 border border-slate-300 rounded bg-slate-50 overflow-hidden max-w-2xl">
+          normalized.hasImage &&
+          normalized.imageDescription && (
+            <div className="mb-6 border border-slate-300 rounded bg-slate-50 text-slate-900 overflow-hidden max-w-2xl">
               <div className="flex items-center gap-2 px-3 py-1.5 bg-slate-200 border-b border-slate-300">
                 <ImageIcon className="w-3.5 h-3.5 text-slate-700" />
                 <span className="text-[11px] font-bold text-slate-800 uppercase tracking-wide">
@@ -145,15 +157,15 @@ export function QuestionArea({
                 className="px-3.5 py-2.5 text-sm text-slate-800 leading-relaxed"
                 style={{ whiteSpace: 'pre-wrap' }}
               >
-                {question.imageDescription}
+                {normalized.imageDescription}
               </div>
             </div>
           )
         )}
 
         {/* Answer Area: Clinical NTA Radio Rows OR On-Screen Numeric Keypad */}
-        {qType === 'NUMERICAL' || !question.options ? (
-          <div className="pt-1 pb-6">
+        {qType === 'NUMERICAL' ? (
+          <div className="pt-1 pb-6 bg-white text-slate-900">
             <NumericKeypad
               value={selectedOptionId ?? ''}
               onChange={onOptionSelect}
@@ -161,47 +173,52 @@ export function QuestionArea({
             />
           </div>
         ) : (
-          <div className="space-y-1.5 max-w-3xl pb-6">
-            {question.options.map((option) => {
-              const isSelected = selectedOptionId === option.id;
-              const optImageUrl = question.optionImages?.[option.id as OptionId];
+          <div className="space-y-2 max-w-3xl pb-6 bg-white text-slate-900">
+            {OPTION_IDS.map((optId: OptionId) => {
+              const isSelected = selectedOptionId === optId;
+              const optText = normalized.optionsMap[optId] || '';
+              const optIsLatex = normalized.optionsLatexMap[optId];
+              const optImageUrl = normalized.optionImages[optId];
+              const hasText = optText.trim().length > 0;
+              const hasImg = Boolean(optImageUrl);
+
               return (
                 <label
-                  key={option.id}
+                  key={optId}
                   className={cn(
-                    'flex gap-2.5 px-3 py-2.5 rounded border cursor-pointer transition-colors select-none',
-                    optImageUrl ? 'items-start' : 'items-center',
+                    'flex gap-2.5 px-3 py-2.5 rounded border cursor-pointer transition-colors select-none text-slate-900',
+                    hasImg ? 'items-start' : 'items-center',
                     isSelected
                       ? 'bg-[#eff6ff] border-[#93c5fd]'
-                      : 'bg-white border-transparent hover:bg-slate-50 hover:border-slate-200'
+                      : 'bg-white border-slate-200/80 hover:bg-slate-50 hover:border-slate-300'
                   )}
                 >
                   <input
                     type="radio"
-                    name={`q-${question.id}`}
-                    value={option.id}
+                    name={`q-${normalized.id}`}
+                    value={optId}
                     checked={isSelected}
-                    onChange={() => onOptionSelect(option.id)}
+                    onChange={() => onOptionSelect(optId)}
                     className={cn(
                       'w-4 h-4 accent-[#2563eb] shrink-0 cursor-pointer',
-                      optImageUrl && 'mt-1'
+                      hasImg && 'mt-1'
                     )}
                   />
                   <span
                     className={cn(
-                      'font-bold text-slate-800 shrink-0 min-w-[1.25rem] leading-normal',
-                      optImageUrl && 'mt-0.5'
+                      'font-bold text-slate-900 shrink-0 min-w-[1.5rem] leading-normal',
+                      hasImg && 'mt-0.5'
                     )}
                   >
-                    ({option.id})
+                    ({optId})
                   </span>
-                  <div className="flex flex-col gap-2 flex-1 min-w-0">
-                    {optImageUrl && (
+                  <div className="flex flex-col gap-2 flex-1 min-w-0 text-slate-900">
+                    {hasImg && optImageUrl && (
                       <div className="flex items-start gap-2">
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
                           src={optImageUrl}
-                          alt={`Option ${option.id} structure`}
+                          alt={`Option ${optId} structure`}
                           className="max-h-40 w-auto object-contain bg-white p-1.5 rounded border border-slate-200"
                         />
                         <button
@@ -211,22 +228,26 @@ export function QuestionArea({
                             e.stopPropagation();
                             setZoomImageUrl(optImageUrl);
                           }}
-                          className="p-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
-                          title={`Zoom option ${option.id}`}
+                          className="p-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 cursor-pointer"
+                          title={`Zoom option ${optId}`}
                         >
                           <ZoomIn className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     )}
-                    {option.text && (
+                    {hasText ? (
                       <div className="text-slate-900 leading-normal break-words min-w-0 my-0 py-0">
                         <MathOptionText
-                          text={option.text}
-                          isLatex={option.isLatex}
-                          compact={!option.text.includes('\n')}
+                          text={optText}
+                          isLatex={optIsLatex}
+                          compact={!optText.includes('\n')}
                         />
                       </div>
-                    )}
+                    ) : !hasImg ? (
+                      <span className="text-xs italic text-slate-400">
+                        (No option content)
+                      </span>
+                    ) : null}
                   </div>
                 </label>
               );
@@ -242,7 +263,7 @@ export function QuestionArea({
           onClick={() => setZoomImageUrl(null)}
         >
           <div
-            className="relative bg-white rounded-lg p-4 max-w-4xl max-h-[90vh] overflow-auto shadow-2xl border border-slate-300"
+            className="relative bg-white text-slate-900 rounded-lg p-4 max-w-4xl max-h-[90vh] overflow-auto shadow-2xl border border-slate-300"
             onClick={(e) => e.stopPropagation()}
           >
             <button
@@ -257,7 +278,7 @@ export function QuestionArea({
             <img
               src={zoomImageUrl}
               alt="Enlarged diagram"
-              className="max-w-full max-h-[82vh] object-contain mx-auto"
+              className="max-w-full max-h-[82vh] object-contain mx-auto bg-white"
             />
           </div>
         </div>

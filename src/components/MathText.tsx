@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { BlockMath, InlineMath } from 'react-katex';
+import katex from 'katex';
 import { Segment } from '@/lib/types';
 import {
   hasMathDelimiters,
@@ -124,9 +124,32 @@ function formatInlineFrac(expr: string): string {
   return expr;
 }
 
+function renderKatexSafe(expr: string, displayMode: boolean): string | null {
+  try {
+    return katex.renderToString(expr, {
+      displayMode,
+      throwOnError: true,
+      strict: 'ignore',
+      trust: false,
+    });
+  } catch {
+    return null;
+  }
+}
+
 function SafeInline({ math, compact }: { math: string; compact?: boolean }) {
   const cleaned = formatInlineFrac(sanitizeLatex(normalizeMathCommandEscapes(math)));
-  if (!cleaned) return null;
+  const fallback = cleaned || math;
+  if (!fallback.trim()) return null;
+
+  const html = cleaned ? renderKatexSafe(cleaned, false) : null;
+  if (!html) {
+    return (
+      <span className="text-slate-900 whitespace-pre-wrap break-words">
+        {math}
+      </span>
+    );
+  }
 
   return (
     <span
@@ -135,36 +158,30 @@ function SafeInline({ math, compact }: { math: string; compact?: boolean }) {
           ? 'inline align-middle mx-0.5 my-0 py-0 overflow-visible'
           : 'inline-block align-middle mx-0.5 py-0.5 overflow-visible'
       }
-    >
-      <InlineMath
-        math={cleaned}
-        errorColor="#b91c1c"
-        renderError={() => (
-          <span className="text-rose-700 font-mono text-[0.92em] whitespace-pre-wrap break-words">
-            {math}
-          </span>
-        )}
-      />
-    </span>
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
   );
 }
 
 function SafeBlock({ math }: { math: string }) {
   const cleaned = sanitizeLatex(normalizeMathCommandEscapes(math));
-  if (!cleaned) return null;
+  const fallback = cleaned || math;
+  if (!fallback.trim()) return null;
+
+  const html = cleaned ? renderKatexSafe(cleaned, true) : null;
+  if (!html) {
+    return (
+      <div className="my-2 py-1 text-slate-900 whitespace-pre-wrap break-words">
+        {math}
+      </div>
+    );
+  }
 
   return (
-    <div className="my-2 py-2 overflow-x-auto max-w-full thin-scrollbar">
-      <BlockMath
-        math={cleaned}
-        errorColor="#b91c1c"
-        renderError={() => (
-          <span className="text-rose-700 font-mono text-[0.92em] whitespace-pre-wrap break-words">
-            {math}
-          </span>
-        )}
-      />
-    </div>
+    <div
+      className="my-2 py-2 overflow-x-auto max-w-full thin-scrollbar"
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
   );
 }
 

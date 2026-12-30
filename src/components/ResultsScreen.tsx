@@ -15,12 +15,12 @@ import { AISummary, MarkingScheme, OptionId, Question } from '@/lib/types';
 import {
   computeTestScore,
   getExpectedAnswerDisplay,
-  getQuestionType,
   getWrongPenalty,
   hasValidAnswerForQuestion,
   isAnswerCorrect,
   isQuestionKeyed,
 } from '@/lib/scoring';
+import { OPTION_IDS, normalizeQuestionForRender } from '@/lib/normalizeQuestion';
 
 interface ResultsScreenProps {
   questions: Question[];
@@ -433,13 +433,14 @@ export default function ResultsScreen({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#E5DFD3]">
-                {(questions || []).map((q, idx) => {
+                {(questions || []).map((rawQ, idx) => {
+                  const q = normalizeQuestionForRender(rawQ);
                   const ans = userAnswers?.[q.id];
                   const hasAns = hasValidAnswerForQuestion(q, ans);
                   const isPending = !isQuestionKeyed(q);
                   const isCorrect = !isPending && isAnswerCorrect(q, ans);
                   const expected = getExpectedAnswerDisplay(q);
-                  const qType = getQuestionType(q);
+                  const qType = q.questionType;
                   const marks = isPending
                     ? 0
                     : !hasAns
@@ -462,7 +463,7 @@ export default function ResultsScreen({
                       <td className="py-3 px-4 text-xs text-[#525B70]">
                         <div className="space-y-1.5">
                           <span>{q.topic || '—'}</span>
-                          {(q.imageUrl || (q.optionImages && Object.keys(q.optionImages).length > 0)) && (
+                          {(q.imageUrl || Object.keys(q.optionImages).length > 0) && (
                             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                               {q.imageUrl && (
                                 <button
@@ -479,8 +480,8 @@ export default function ResultsScreen({
                                   />
                                 </button>
                               )}
-                              {(['A', 'B', 'C', 'D'] as OptionId[]).map((optId) => {
-                                const imgUrl = q.optionImages?.[optId];
+                              {OPTION_IDS.map((optId: OptionId) => {
+                                const imgUrl = q.optionImages[optId];
                                 if (!imgUrl) return null;
                                 return (
                                   <button

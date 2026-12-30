@@ -321,6 +321,27 @@ function expandCropToInkBounds(sourceCanvas: HTMLCanvasElement, initial: PixelRe
   };
 }
 
+function isCanvasNearlyBlank(canvas: HTMLCanvasElement): boolean {
+  const ctx = canvas.getContext('2d');
+  if (!ctx || canvas.width < 4 || canvas.height < 4) return true;
+  try {
+    const { data, width, height } = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const totalPixels = width * height;
+    const step = Math.max(1, Math.floor(totalPixels / 4000));
+    let nonWhite = 0;
+    let sampled = 0;
+    for (let p = 0; p < totalPixels; p += step) {
+      const idx = p * 4;
+      const lum = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+      sampled++;
+      if (lum < 235) nonWhite++;
+    }
+    return sampled === 0 || nonWhite < 4;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Crops a normalized [ymin, xmin, ymax, xmax] (0..1000) box from a rendered page canvas,
  * using 2.0% H / 1.5% V padding plus optional ink-aware auto-expansion on left/right/bottom
@@ -388,6 +409,11 @@ export function cropNormalizedBox(
     cropCanvas.width,
     cropCanvas.height
   );
+
+  // Skip empty/pure-white crops so failed option crops never overwrite extracted text
+  if (isCanvasNearlyBlank(cropCanvas)) {
+    return null;
+  }
 
   const compressed = compressCanvasToDataUrl(cropCanvas, opts.maxBytes, opts.maxWidth);
   return compressed.dataUrl;

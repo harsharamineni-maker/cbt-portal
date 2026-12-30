@@ -16,11 +16,13 @@ export function stripLeadingQuestionNumber(text: string): string {
 
 /**
  * Strip leading option prefixes such as "(1)", "(2)", "(a)", "(A)", "1.", "a)"
- * without touching decimal numbers like "2.5" or "1.414".
+ * without touching decimal numbers like "2.5", "1.414", or stripping an option
+ * down to an empty string (e.g. if the entire option is literally "1.").
  */
 export function stripLeadingOptionPrefix(text: string): string {
   if (!text) return text;
-  return text.replace(/^\s*(?:\([1-4a-dA-D]\)\s*|[1-4a-dA-D][\.\)](?:\s+|$))/, '');
+  const stripped = text.replace(/^\s*(?:\([1-4a-dA-D]\)\s*|[1-4a-dA-D][\.\)](?:\s+|$))/, '');
+  return stripped.trim().length > 0 ? stripped : text;
 }
 
 /**
